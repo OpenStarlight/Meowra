@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="gallery_images" path="gallery/images/" />
+    <external-path name="gallery_storage_images" path="Meowra/images/" />
+</paths>

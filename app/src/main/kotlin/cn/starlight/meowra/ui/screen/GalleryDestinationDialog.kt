@@ -1,0 +1,169 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
+package cn.starlight.meowra.ui.screen
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import cn.starlight.meowra.R
+import cn.starlight.meowra.ui.Appearance
+import cn.starlight.meowra.ui.GalleryAlbum
+import cn.starlight.meowra.ui.GalleryStore
+import cn.starlight.meowra.ui.LocalGallerySettings
+import cn.starlight.meowra.ui.LocalMeowraStyle
+import cn.starlight.meowra.ui.widget.GalleryPhoto
+import cn.starlight.meowra.ui.widget.MeowraActionDialog
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.glass.GlassCardDefaults
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
+
+@Composable
+internal fun GalleryDestinationDialog(
+    store: GalleryStore,
+    selectedId: String?,
+    onSelectionChange: (String) -> Unit,
+    onCreateAlbum: () -> Unit,
+    onDismiss: () -> Unit,
+    onSelect: (GalleryAlbum) -> Unit,
+) {
+    val albums = store.albums
+    val loaded = store.loaded
+    val maskSensitiveContent = LocalGallerySettings.current.maskSensitiveContent
+    val selected = albums.firstOrNull { it.id == selectedId } ?: albums.singleOrNull()
+    val style = LocalMeowraStyle.current
+    val material = style.appearance == Appearance.Material
+    val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val newAlbumLabel = stringResource(R.string.gallery_create)
+    MeowraActionDialog(
+        title = stringResource(R.string.gallery_choose_album),
+        onDismiss = onDismiss,
+        confirmLabel = stringResource(R.string.gallery_image_save_to_album),
+        canConfirm = loaded && selected != null,
+        onConfirm = { if (loaded && selected != null) onSelect(selected) },
+        extraActionLabel = newAlbumLabel.takeIf { loaded },
+        onExtraAction = onCreateAlbum,
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!loaded || albums.isEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(Modifier.size(54.dp).background(style.primary.copy(alpha = 0.12f), CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Icon(painterResource(R.drawable.ic_nav_gallery), null, Modifier.size(24.dp), tint = style.primary)
+                    }
+                    if (loaded) {
+                        val emptyLabel = stringResource(R.string.gallery_empty)
+                        if (material) Text(emptyLabel, color = style.secondaryText, style = style.body)
+                        else MiuixText(emptyLabel, color = style.secondaryText, style = style.body)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = 248.dp).selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(albums, key = { _, album -> album.id }) { index, album ->
+                        val checked = selected?.id == album.id
+                        val count = pluralStringResource(R.plurals.gallery_image_count, album.images.size, album.images.size)
+                        val onClick = { onSelectionChange(album.id) }
+                        val image: @Composable () -> Unit = {
+                            val cover = album.cover
+                            val thumbnail = Modifier.size(46.dp).clip(RoundedCornerShape(9.dp))
+                            if (cover != null) GalleryPhoto(cover, thumbnail, masked = maskSensitiveContent && album.sensitive)
+                            else Box(thumbnail.background(style.primary.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                                Icon(painterResource(R.drawable.ic_nav_gallery), null, Modifier.size(20.dp), tint = style.primary)
+                            }
+                        }
+                        val selection: @Composable () -> Unit = {
+                            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                                if (checked) Icon(painterResource(R.drawable.ic_material_check), null, tint = style.primary)
+                            }
+                        }
+                        val padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        if (material) {
+                            SegmentedListItem(
+                                selected = checked, onClick = onClick,
+                                shapes = ListItemDefaults.segmentedShapes(index, albums.size),
+                                leadingContent = image, trailingContent = selection,
+                                supportingContent = { Text(count, color = style.secondaryText, style = style.caption) },
+                                contentPadding = padding,
+                            ) {
+                                Text(album.name, color = style.text, style = style.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            val content: @Composable () -> Unit = {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    image()
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        MiuixText(album.name, color = style.text, style = style.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        MiuixText(count, color = style.secondaryText, style = style.caption)
+                                    }
+                                    selection()
+                                }
+                            }
+                            if (glass) {
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth().semantics {
+                                        role = Role.RadioButton
+                                        this.selected = checked
+                                    },
+                                    cornerRadius = 14.dp, insideMargin = padding,
+                                    colors = if (checked) GlassCardDefaults.colors(color = style.primary.copy(alpha = 0.13f))
+                                    else GlassCardDefaults.colors(),
+                                    pressFeedbackType = PressFeedbackType.Sink, onClick = onClick,
+                                ) { content() }
+                            } else {
+                                val shape = RoundedCornerShape(14.dp)
+                                Box(
+                                    Modifier.fillMaxWidth().clip(shape)
+                                        .background(if (checked) style.primary.copy(alpha = 0.13f) else style.surface)
+                                        .selectable(checked, role = Role.RadioButton, onClick = onClick)
+                                        .padding(padding),
+                                ) { content() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

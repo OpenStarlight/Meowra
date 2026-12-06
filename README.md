@@ -1,0 +1,37 @@
+<p align="center">
+  <img src="app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.webp" width="144" height="144" alt="Meowra">
+</p>
+
+<h1 align="center">Meowra</h1>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat&amp;logo=android&amp;logoColor=white" alt="Android 8.0+">&nbsp;
+  <img src="https://img.shields.io/badge/Language-Kotlin-7F52FF?style=flat&amp;logo=kotlin&amp;logoColor=white" alt="Language: Kotlin">&nbsp;
+  <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?style=flat&amp;logo=jetpackcompose&amp;logoColor=white" alt="UI: Jetpack Compose">
+</p>
+
+<p align="center">一个面向安卓的随机看图软件。添加自己的图片源，刷新发现新图，把喜欢的图片收进相册。</p>
+
+## 功能
+
+### 图片源与加权刷新
+
+添加直接返回图片的网址，或从 JSON 接口响应中提取图片链接。配置页可以按名称或网址搜索，编辑时也可以先测试地址。多个来源可同时启用。打开浏览页和每次刷新时，Meowra 都会重新抽取一个来源，权重越高越容易被抽中。
+
+### 浏览与收藏
+
+左右滑动或点击顶部箭头，可在本次浏览的历史中逐页切换。轻点画面可以收起工具栏和系统栏。遇到喜欢的图片，可以下载到系统相册，也可以直接保存到 Meowra 的相册。浏览器支持禁用缓存，并提供电脑、iPhone 和 iPad 等 UA 预设。
+
+### 相册与图片管理
+
+可以创建相册、从系统相册导入图片、自定义封面，也能搜索、置顶和拖动排序。开启敏感内容遮罩后，标记为敏感的相册封面和图片缩略图会模糊。想换个顺序看图，可以开启「随机浏览」。如果希望相册在增删图片时自动重新排序，可以开启「随机相册」。
+
+### 编辑、导出与存储
+
+裁剪或旋转图片后，可以另存为副本。单张图片可分享或保存到指定位置，也可以把整个相册打包导出为 ZIP。图库可以存放在应用内部或共享存储，切换保存位置时会迁移图库。存放在共享存储里的相册可在卸载后保留。
+
+### 主题与外观
+
+支持 Material 3 Expressive、Miuix（OS3）和 Miuix（OS4）三种风格，可自定义配色、背景和底栏。支持壁纸取色、背景裁剪和界面缩放，也可以把自定义背景延伸到浏览页和图片查看页。
+
+第三方项目、作者和许可证可在「设置 → 关于 → 引用」查看。

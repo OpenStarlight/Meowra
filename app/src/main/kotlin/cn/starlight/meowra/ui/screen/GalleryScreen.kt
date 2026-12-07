@@ -2,6 +2,7 @@
 
 package cn.starlight.meowra.ui.screen
 
+import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -10,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.animation.AnimatedContent
@@ -92,6 +94,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -114,6 +117,7 @@ import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.util.decodeImageBitmap
+import cn.starlight.meowra.ui.widget.GalleryAlbumCover
 import cn.starlight.meowra.ui.widget.GalleryDetailTopBar
 import cn.starlight.meowra.ui.widget.GalleryImageAction
 import cn.starlight.meowra.ui.widget.GalleryPictureAction
@@ -186,7 +190,6 @@ internal fun GalleryList(
     val albums = remember(sourceAlbums, searchQuery) {
         if (searchQuery.isEmpty()) sourceAlbums else sourceAlbums.filter { it.name.contains(searchQuery, ignoreCase = true) }
     }
-    val maskSensitiveContent = LocalGallerySettings.current.maskSensitiveContent
     val context = LocalContext.current
 
     if (albums.isEmpty()) {
@@ -225,11 +228,8 @@ internal fun GalleryList(
                         onLongClick = { onContextAlbumChange(album.id) },
                     ) {
                         val cover = album.cover
-                        if (cover != null) {
-                            GalleryPhoto(cover, Modifier.matchParentSize(), masked = maskSensitiveContent && album.sensitive)
-                        } else {
-                            Symbol(MiuixIcons.Symbol.Image, null, Modifier.align(Alignment.Center).size(28.dp),
-                                tint = style.secondaryText)
+                        GalleryAlbumCover(album, Modifier.matchParentSize(), 28.dp, style.secondaryText) {
+                            Symbol(MiuixIcons.Symbol.Image, null, Modifier.size(28.dp), tint = style.secondaryText)
                         }
                         Column(
                             Modifier.align(Alignment.BottomStart).fillMaxWidth().then(
@@ -291,6 +291,9 @@ internal fun GalleryAlbumScreen(
     showBackground: Boolean = false,
     artworkBackdrop: Backdrop? = null,
     active: Boolean,
+    authorizeOperation: (() -> Unit) -> Unit,
+    canUseAlbum: () -> Boolean,
+    authorizeReorder: suspend () -> Boolean,
     onEditAlbum: () -> Unit,
     onCropCover: (String?, Uri?) -> Unit,
     onOpen: (GalleryImage) -> Unit,
@@ -306,16 +309,18 @@ internal fun GalleryAlbumScreen(
     var photoQuery by rememberSaveable(album.id) { mutableStateOf("") }
     var searchDialogOpen by rememberSaveable(album.id) { mutableStateOf(false) }
     var contextPhotoId by rememberSaveable(album.id) { mutableStateOf<String?>(null) }
-    var confirmDeleteAlbum by rememberSaveable(album.id) { mutableStateOf(false) }
+    var confirmDeleteAlbum by remember(album.id) { mutableStateOf(false) }
     var coverAtSelectionStart by rememberSaveable(album.id) { mutableStateOf<String?>(null) }
     var coverPhotoId by rememberSaveable(album.id) { mutableStateOf<String?>(null) }
     var coverUri by rememberSaveable(album.id) { mutableStateOf<Uri?>(null) }
     val settingCover = coverAtSelectionStart == album.customCover?.id.orEmpty()
     val filtering = !settingCover && photoQuery.isNotEmpty()
-    var confirmDelete by rememberSaveable(album.id) { mutableStateOf(false) }
+    var confirmDelete by remember(album.id) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var exporting by remember(album.id) { mutableStateOf(false) }
+    var importMenuOpen by remember { mutableStateOf(false) }
+    var importMenuAnchor by remember { mutableStateOf(Rect.Zero) }
     var menuOpen by remember { mutableStateOf(false) }
     var menuAnchor by remember { mutableStateOf(Rect.Zero) }
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -326,7 +331,7 @@ internal fun GalleryAlbumScreen(
         remember(artworkBackdrop, contentBackdrop) { LayeredBackdrop(artworkBackdrop, contentBackdrop) }
     } else contentBackdrop ?: artworkBackdrop
     val exportDirectory = rememberLauncherForActivityResult(OpenDocumentTree()) { directory ->
-        if (directory != null && !exporting) {
+        if (directory != null && !exporting && canUseAlbum()) {
             exporting = true
             Toast.makeText(context, R.string.gallery_album_exporting, Toast.LENGTH_SHORT).show()
             scope.launch {
@@ -340,7 +345,6 @@ internal fun GalleryAlbumScreen(
         }
     }
     val menuLabels = buildList {
-        add(R.string.gallery_select_photos)
         add(R.string.gallery_edit_photo)
         add(R.string.gallery_set_cover)
         if (album.images.isNotEmpty() && !exporting) add(R.string.gallery_album_export)
@@ -350,7 +354,6 @@ internal fun GalleryAlbumScreen(
         menuOpen = false
         contextPhotoId = null
         when (menuLabels.getOrNull(item)) {
-            R.string.gallery_select_photos -> selecting = true
             R.string.gallery_edit_photo -> onEditAlbum()
             R.string.gallery_set_cover -> {
                 coverAtSelectionStart = album.customCover?.id.orEmpty()
@@ -358,11 +361,13 @@ internal fun GalleryAlbumScreen(
                 coverUri = null
             }
             R.string.gallery_album_export -> {
-                runCatching { exportDirectory.launch(null) }.onFailure {
-                    Toast.makeText(context, R.string.gallery_album_export_failed, Toast.LENGTH_SHORT).show()
+                authorizeOperation {
+                    runCatching { exportDirectory.launch(null) }.onFailure {
+                        Toast.makeText(context, R.string.gallery_album_export_failed, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
-            R.string.gallery_image_delete -> confirmDeleteAlbum = true
+            R.string.gallery_image_delete -> authorizeOperation { confirmDeleteAlbum = true }
             else -> Unit
         }
     }
@@ -376,6 +381,7 @@ internal fun GalleryAlbumScreen(
         gridState, remember(album.images) { album.images.map { it.id } },
         canMove = { from, to -> photosById[from]?.pinned == photosById[to]?.pinned },
     ) { ids ->
+        if (!authorizeReorder()) return@rememberGalleryGridReorder false
         store.reorderImages(album.id, ids).also { saved ->
             if (!saved) Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
         }
@@ -385,9 +391,11 @@ internal fun GalleryAlbumScreen(
         photoOrder.mapNotNull(photosById::get).filter { !filtering || it.name.contains(photoQuery, ignoreCase = true) }
     }
     val longPressPhoto: (String) -> Unit = { id ->
-        if (selecting) {
-            if (id !in selection) selection = selection + id
-        } else contextPhotoId = id
+        if (active && !deleting) {
+            if (selecting) {
+                if (id !in selection) selection = selection + id
+            } else contextPhotoId = id
+        }
     }
     val closeActions = {
         selecting = false
@@ -407,23 +415,63 @@ internal fun GalleryAlbumScreen(
     }
 
     val coverPicker = rememberLauncherForActivityResult(PickVisualMedia()) { photo ->
-        if (settingCover && photo != null) {
+        if (settingCover && photo != null && canUseAlbum()) {
             coverUri = photo
             coverPhotoId = null
             gridState.requestScrollToItem(0)
         }
     }
 
-    val picker = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { photos ->
-        if (photos.isNotEmpty()) scope.launch {
+    val resources = LocalResources.current
+    val importPhotos: (List<Uri>) -> Unit = { photos ->
+        if (photos.isNotEmpty() && !importing && canUseAlbum()) {
             importing = true
+            scope.launch {
+                try {
+                    val count = store.importImages(album.id, photos)
+                    if (count != photos.size) Toast.makeText(
+                        context, resources.getString(R.string.gallery_import_result, count, photos.size), Toast.LENGTH_SHORT,
+                    ).show()
+                } finally {
+                    importing = false
+                }
+            }
+        }
+    }
+    val photoPicker = rememberLauncherForActivityResult(PickMultipleVisualMedia(), onResult = importPhotos)
+    val filePicker = rememberLauncherForActivityResult(OpenMultipleDocuments(), onResult = importPhotos)
+    val importLabels = listOf(R.string.gallery_import_from_photos, R.string.gallery_import_from_files)
+    val chooseImport: (Int) -> Unit = { option ->
+        importMenuOpen = false
+        if (active && !importing) authorizeOperation {
             try {
-                val count = store.importImages(album.id, photos)
-                if (count != photos.size) Toast.makeText(
-                    context, context.getString(R.string.gallery_import_result, count, photos.size), Toast.LENGTH_SHORT,
-                ).show()
-            } finally {
-                importing = false
+                if (option == 0) photoPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                else filePicker.launch(arrayOf("image/*"))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val actionMenu: @Composable (Boolean, () -> Unit, List<Int>, (Int) -> Unit) -> Unit = { open, onDismiss, labels, onSelect ->
+        if (style.appearance == Appearance.Material) {
+            DropdownMenuPopup(open, onDismiss) {
+                DropdownMenuGroup(MenuDefaults.groupShape(index = 0, count = 1)) {
+                    labels.forEachIndexed { position, label ->
+                        DropdownMenuItem(
+                            onClick = { onSelect(position) },
+                            text = { Text(stringResource(label)) },
+                            shape = MenuDefaults.itemShape(index = position, count = labels.size).shape,
+                        )
+                    }
+                }
+            }
+        } else if (!glass) {
+            WindowListPopup(show = open, onDismissRequest = onDismiss, alignment = PopupPositionProvider.Align.End) {
+                ListPopupColumn {
+                    labels.forEachIndexed { position, label ->
+                        DropdownImpl(stringResource(label), labels.size, false, position, onSelectedIndexChange = onSelect)
+                    }
+                }
             }
         }
     }
@@ -452,38 +500,15 @@ internal fun GalleryAlbumScreen(
                     GalleryIconButton(MiuixIcons.Symbol.Search, R.string.gallery_search_images, {
                         searchDialogOpen = true
                     }, materialIcon = R.drawable.ic_material_search, highlighted = filtering)
-                    GalleryIconButton(MiuixIcons.Symbol.Import, R.string.gallery_import, {
-                        picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-                    }, enabled = !importing, materialIcon = R.drawable.ic_gallery_import)
+                    Box(if (glass) Modifier.onGloballyPositioned { importMenuAnchor = it.boundsInWindow() } else Modifier) {
+                        GalleryIconButton(MiuixIcons.Symbol.Import, R.string.gallery_import, {
+                            importMenuOpen = true
+                        }, enabled = active && !importing, materialIcon = R.drawable.ic_gallery_import)
+                        actionMenu(importMenuOpen && active, { importMenuOpen = false }, importLabels, chooseImport)
+                    }
                     Box(if (glass) Modifier.onGloballyPositioned { menuAnchor = it.boundsInWindow() } else Modifier) {
                         GalleryIconButton(MiuixIcons.Symbol.More, R.string.gallery_album_options, { menuOpen = true })
-                        if (style.appearance == Appearance.Material) {
-                            DropdownMenuPopup(menuOpen, { menuOpen = false }) {
-                                DropdownMenuGroup(MenuDefaults.groupShape(index = 0, count = 1)) {
-                                    menuLabels.forEachIndexed { position, label ->
-                                        DropdownMenuItem(
-                                            onClick = { chooseMenuItem(position) },
-                                            text = { Text(stringResource(label)) },
-                                            shape = MenuDefaults.itemShape(index = position, count = menuLabels.size).shape,
-                                        )
-                                    }
-                                }
-                            }
-                        } else if (!glass) {
-                            WindowListPopup(
-                                show = menuOpen, onDismissRequest = { menuOpen = false },
-                                alignment = PopupPositionProvider.Align.End,
-                            ) {
-                                ListPopupColumn {
-                                    menuLabels.forEachIndexed { position, label ->
-                                        DropdownImpl(
-                                            stringResource(label), menuLabels.size, false, position,
-                                            onSelectedIndexChange = chooseMenuItem,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        actionMenu(menuOpen, { menuOpen = false }, menuLabels, chooseMenuItem)
                     }
                 }
             }
@@ -515,7 +540,7 @@ internal fun GalleryAlbumScreen(
                         .then(if (settingCover) Modifier.selectableGroup() else Modifier)
                         .galleryGridReorder(
                             reorder,
-                            enabled = !settingCover && !filtering && album.images.size > 1,
+                            enabled = active && !deleting && !settingCover && !filtering && album.images.size > 1,
                             contentPadding = gridPadding,
                             onLongPress = longPressPhoto,
                             canDragImmediately = { if (selecting) it in selection else it == contextPhotoId },
@@ -539,19 +564,32 @@ internal fun GalleryAlbumScreen(
                         }
                     }
                     items(visiblePhotos, key = { it.id }) { photo ->
-                        val checked = if (settingCover) photo.id == coverPhotoId else photo.id in selection
+                        val checked = when {
+                            settingCover -> photo.id == coverPhotoId
+                            selecting -> photo.id in selection
+                            else -> photo.id == contextPhoto?.id
+                        }
                         GalleryPressCard(
                             reorder.itemModifier(this, photo.id).aspectRatio(1f).then(
-                                if (selecting || settingCover) Modifier.semantics { selected = checked } else Modifier,
+                                if (selecting || settingCover || contextPhoto != null) Modifier.semantics { selected = checked }
+                                else Modifier,
                             ),
                             6.dp,
                             onClick = {
-                                when {
-                                    settingCover -> coverPhotoId = photo.id
-                                    selecting -> selection = if (checked) selection - photo.id else selection + photo.id
-                                    else -> {
-                                        contextPhotoId = null
-                                        onOpen(photo)
+                                if (active && !deleting) {
+                                    val anchor = contextPhotoId?.takeIf { it != photo.id && it in photosById }
+                                    when {
+                                        settingCover -> coverPhotoId = photo.id
+                                        selecting -> selection = if (photo.id in selection) selection - photo.id else selection + photo.id
+                                        anchor != null -> {
+                                            selection = listOf(anchor, photo.id)
+                                            contextPhotoId = null
+                                            selecting = true
+                                        }
+                                        else -> {
+                                            contextPhotoId = null
+                                            onOpen(photo)
+                                        }
                                     }
                                 }
                             },
@@ -560,7 +598,7 @@ internal fun GalleryAlbumScreen(
                         ) {
                             GalleryPhoto(photo, Modifier.matchParentSize(), masked = maskSensitiveContent && photo.sensitive)
                             GalleryPhotoBadge(photo, Modifier.align(Alignment.BottomStart).padding(4.dp))
-                            if (checked || contextPhotoId == photo.id) {
+                            if (checked) {
                                 Box(Modifier.matchParentSize().border(3.dp, style.primary, RoundedCornerShape(6.dp)))
                             }
                             if (selecting || settingCover) {
@@ -580,7 +618,7 @@ internal fun GalleryAlbumScreen(
                 ) {
                     val importLabel = stringResource(R.string.gallery_cover_import)
                     val confirmLabel = stringResource(R.string.gallery_cover_confirm)
-                    val launch = { coverPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+                    val launch = { authorizeOperation { coverPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) } }
                     if (style.appearance == Appearance.Material) {
                         val shapes = ButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape)
                         TextButton(launch, shapes, Modifier.weight(1f)) { Text(importLabel) }
@@ -606,14 +644,18 @@ internal fun GalleryAlbumScreen(
                             active && selecting && canEdit && !deleting,
                         )
                         GalleryImageAction(
-                            GalleryPictureAction(MiuixIcons.Symbol.Delete, R.string.gallery_image_delete) { confirmDelete = true },
+                            GalleryPictureAction(MiuixIcons.Symbol.Delete, R.string.gallery_image_delete) {
+                                authorizeOperation { confirmDelete = true }
+                            },
                             active && selecting && selectedImages.isNotEmpty() && !deleting,
                         )
                     }
                 }
                 if (photo != null) {
                     key(photo.id) {
-                        GalleryPictureActions(store, album.id, photo, onDeleted = closeActions) { actions, enabled ->
+                        GalleryPictureActions(store, album.id, photo, onDeleted = closeActions,
+                            authorizeOperation = authorizeOperation, canUseAlbum = canUseAlbum,
+                        ) { actions, enabled ->
                             toolbar(enabled, actions.first { it.label == R.string.gallery_image_rename }.onClick)
                         }
                     }
@@ -621,12 +663,22 @@ internal fun GalleryAlbumScreen(
             } else if (photo != null) {
                 GalleryPictureActions(store, album.id, photo, onDeleted = {
                     if (contextPhotoId == photo.id) closeActions()
-                }, onEdit = { onEditImage(photo) }) { actions, enabled ->
+                }, onEdit = { onEditImage(photo) }, authorizeOperation = authorizeOperation, canUseAlbum = canUseAlbum) { actions, enabled ->
                     GalleryContextToolbar(Modifier.padding(bottom = toolbarBottomPadding), backdrop = controlsBackdrop) {
                         actions.forEach {
                             GalleryPictureToolbarAction(it, active && contextPhoto?.id == photo.id && enabled, pictureGlassMenu)
                         }
                     }
+                }
+            }
+        }
+        if (glass && controlsBackdrop != null && importMenuAnchor != Rect.Zero) {
+            GlassPopup(
+                importMenuOpen && active, { importMenuOpen = false }, importMenuAnchor, controlsBackdrop,
+                visuals = GlassPopupDefaults.visuals(shadow = Os4ControlShadow),
+            ) {
+                importLabels.forEachIndexed { position, label ->
+                    GlassPopupItem(stringResource(label), enabled = importMenuOpen && active, onClick = { chooseImport(position) })
                 }
             }
         }
@@ -681,7 +733,9 @@ internal fun GalleryAlbumScreen(
         }
     }
     if (active && confirmDeleteAlbum) {
-        GalleryAlbumDeleteDialog(store, album, onDismiss = { confirmDeleteAlbum = false }, onDeleted = onBack)
+        GalleryAlbumDeleteDialog(store, album, onDismiss = { confirmDeleteAlbum = false }, onDeleted = onBack,
+            authorizeOperation = { action -> if (canUseAlbum()) action() },
+        )
     }
     if (confirmDelete) {
         MeowraActionDialog(
@@ -691,15 +745,17 @@ internal fun GalleryAlbumScreen(
             canConfirm = selectedImages.isNotEmpty() && !deleting,
             destructive = true,
             onConfirm = {
-                deleting = true
-                scope.launch {
-                    try {
-                        if (store.deleteImages(album.id, selectedImages.mapTo(mutableSetOf()) { it.id })) {
-                            confirmDelete = false
-                            closeActions()
-                        } else Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
-                    } finally {
-                        deleting = false
+                if (canUseAlbum()) {
+                    deleting = true
+                    scope.launch {
+                        try {
+                            if (store.deleteImages(album.id, selectedImages.mapTo(mutableSetOf()) { it.id })) {
+                                confirmDelete = false
+                                closeActions()
+                            } else Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
+                        } finally {
+                            deleting = false
+                        }
                     }
                 }
             },
@@ -737,6 +793,7 @@ private fun GalleryAlbumDeleteDialog(
     album: GalleryAlbum,
     onDismiss: () -> Unit,
     onDeleted: () -> Unit,
+    authorizeOperation: (() -> Unit) -> Unit = { it() },
 ) {
     val context = LocalContext.current
     val style = LocalMeowraStyle.current
@@ -747,15 +804,17 @@ private fun GalleryAlbumDeleteDialog(
         canConfirm = !busy,
         destructive = true,
         onConfirm = {
-            busy = true
-            scope.launch {
-                try {
-                    if (store.deleteAlbum(album.id)) {
-                        onDismiss()
-                        onDeleted()
-                    } else Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
-                } finally {
-                    busy = false
+            authorizeOperation {
+                busy = true
+                scope.launch {
+                    try {
+                        if (store.deleteAlbum(album.id)) {
+                            onDismiss()
+                            onDeleted()
+                        } else Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
+                    } finally {
+                        busy = false
+                    }
                 }
             }
         },
@@ -800,16 +859,19 @@ internal fun GalleryAlbumContextToolbar(
     active: Boolean,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
+    authorizeOperation: (() -> Unit) -> Unit,
     modifier: Modifier,
     backdrop: Backdrop? = null,
 ) {
-    var confirmDelete by rememberSaveable(album.id) { mutableStateOf(false) }
+    var confirmDelete by remember(album.id) { mutableStateOf(false) }
     GalleryContextToolbar(modifier, compact = true, backdrop = backdrop) {
         GalleryImageAction(GalleryPictureAction(MiuixIcons.Symbol.Edit, R.string.gallery_edit_photo, onClick = onEdit), active)
         GalleryImageAction(GalleryPictureAction(MiuixIcons.Symbol.Delete, R.string.gallery_image_delete) { confirmDelete = true }, active)
     }
     if (active && confirmDelete) {
-        GalleryAlbumDeleteDialog(store, album, onDismiss = { confirmDelete = false }, onDeleted = onDismiss)
+        GalleryAlbumDeleteDialog(store, album, onDismiss = { confirmDelete = false }, onDeleted = onDismiss,
+            authorizeOperation = { action -> authorizeOperation { if (confirmDelete) action() } },
+        )
     }
 }
 
@@ -876,7 +938,7 @@ private fun GallerySelectionMark(selected: Boolean, modifier: Modifier) {
 }
 
 @Composable
-private fun GalleryIconButton(
+internal fun GalleryIconButton(
     icon: VariableSymbol,
     label: Int,
     onClick: () -> Unit,

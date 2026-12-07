@@ -13,6 +13,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
+import cn.starlight.meowra.ui.GalleryImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -27,14 +28,19 @@ class GalleryFileProvider : FileProvider()
 internal fun openGalleryFile(file: File): InputStream =
     if (RootGalleryFiles.contains(file)) RootGalleryFiles.inputStream(file) else file.inputStream()
 
+internal fun openGalleryImage(image: GalleryImage): InputStream =
+    if (image.encrypted) GalleryEncryption.open(openGalleryFile(image.file)) else openGalleryFile(image.file)
+
 internal fun pruneGalleryShares(context: Context) {
     val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L
     File(context.cacheDir, "gallery-share").listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
 }
 
-internal suspend fun galleryShareUri(context: Context, file: File, name: String): Uri = withContext(Dispatchers.IO) {
+internal suspend fun galleryShareUri(context: Context, image: GalleryImage): Uri = withContext(Dispatchers.IO) {
+    if (image.encrypted) return@withContext GalleryPrivateShareProvider.createUri(context, image)
+    val file = image.file
     val authority = "${context.packageName}.gallery"
-    if (!RootGalleryFiles.contains(file)) return@withContext FileProvider.getUriForFile(context, authority, file, name)
+    if (!RootGalleryFiles.contains(file)) return@withContext FileProvider.getUriForFile(context, authority, file, image.name)
     val directory = File(context.cacheDir, "gallery-share")
     if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) throw IOException()
     pruneGalleryShares(context)
@@ -44,18 +50,18 @@ internal suspend fun galleryShareUri(context: Context, file: File, name: String)
             copy.outputStream().use { if (input.copyTo(it) == 0L) throw IOException() }
         }
         ensureActive()
-        FileProvider.getUriForFile(context, authority, copy, name)
+        FileProvider.getUriForFile(context, authority, copy, image.name)
     } catch (error: Exception) {
         copy.delete()
         throw error
     }
 }
 
-internal suspend fun saveImageToDocument(context: Context, source: File?, destination: Uri): Boolean =
+internal suspend fun saveImageToDocument(context: Context, source: GalleryImage?, destination: Uri): Boolean =
     withContext(Dispatchers.IO) {
         if (source == null) return@withContext false
         try {
-            openGalleryFile(source).use { input ->
+            openGalleryImage(source).use { input ->
                 val output = context.contentResolver.openOutputStream(destination, "wt") ?: return@withContext false
                 output.use { input.copyTo(it) > 0L }
             }
@@ -69,15 +75,7 @@ internal fun decodeImageBitmap(context: Context, uri: Uri, maxSize: Int = 2560):
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         return decodeImageSource(ImageDecoder.createSource(context.contentResolver, uri), maxSize, maxSize)
     }
-    val file = File.createTempFile("gallery-cover-", ".img", context.cacheDir)
-    return try {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            file.outputStream().use { input.copyTo(it) }
-            decodeImageBitmap(file, maxSize)
-        }
-    } finally {
-        file.delete()
-    }
+    return decodeImageStream(maxSize, null, false) { context.contentResolver.openInputStream(uri) }
 }
 
 internal fun galleryFitWidthZoom(width: Int, height: Int, aspect: Float): Float {
@@ -100,25 +98,36 @@ private fun decodeImageSource(source: ImageDecoder.Source, maxWidth: Int, maxHei
         }
     }
 
-internal fun decodeImageBitmap(file: File, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false): Bitmap? {
-    val hidden = RootGalleryFiles.contains(file)
-    if (!hidden && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+internal fun decodeImageBitmap(image: GalleryImage, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false): Bitmap? =
+    decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, image.takeIf { it.encrypted })
+
+internal fun decodeImageBitmap(
+    file: File,
+    maxSize: Int = 2560,
+    fitHeight: Int? = null,
+    fitWidth: Boolean = false,
+): Bitmap? = decodeImageBitmap(file, maxSize, fitHeight, fitWidth, null)
+
+private fun decodeImageBitmap(file: File, maxSize: Int, fitHeight: Int?, fitWidth: Boolean, encryptedImage: GalleryImage?): Bitmap? {
+    if (encryptedImage == null && !RootGalleryFiles.contains(file) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         return decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null)
     }
-    fun decode(options: BitmapFactory.Options): Bitmap? = if (hidden) {
-        openGalleryFile(file).use { BitmapFactory.decodeStream(it, null, options) }
-    } else BitmapFactory.decodeFile(file.path, options)
+    return decodeImageStream(maxSize, fitHeight, fitWidth) {
+        if (encryptedImage != null) openGalleryImage(encryptedImage) else openGalleryFile(file)
+    }
+}
+
+private fun decodeImageStream(maxSize: Int, fitHeight: Int?, fitWidth: Boolean, open: () -> InputStream?): Bitmap? {
+    fun decode(options: BitmapFactory.Options) = open()?.use { BitmapFactory.decodeStream(it, null, options) }
 
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     decode(options)
     if (options.outWidth <= 0 || options.outHeight <= 0) return null
     val orientation = runCatching {
-        if (hidden) {
-            openGalleryFile(file).buffered().use {
-                ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-            }
-        } else ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        open()?.buffered()?.use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }
+    }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
     val swapAxes = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
     val targetHeight = if (fitHeight != null && fitWidth) {
         val aspect = if (swapAxes) options.outHeight.toFloat() / options.outWidth else options.outWidth.toFloat() / options.outHeight

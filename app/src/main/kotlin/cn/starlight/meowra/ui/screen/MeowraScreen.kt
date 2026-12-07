@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.activity.compose.BackHandler
@@ -59,6 +60,8 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
@@ -83,6 +86,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -95,6 +99,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -156,6 +161,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import cn.starlight.meowra.R
 import cn.starlight.meowra.browser.BrowserSession
 import cn.starlight.meowra.browser.BrowserSettings
@@ -165,7 +172,10 @@ import cn.starlight.meowra.util.*
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
@@ -180,6 +190,8 @@ import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.TabRow as MiuixTabRow
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
+import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator as MiuixProgressIndicator
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
@@ -204,6 +216,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Link
+import top.yukonga.miuix.kmp.icon.symbol.Lock
 import top.yukonga.miuix.kmp.icon.symbol.Next
 import top.yukonga.miuix.kmp.icon.symbol.Rocket
 import top.yukonga.miuix.kmp.icon.symbol.Slideshow
@@ -233,10 +246,12 @@ import top.yukonga.miuix.kmp.utils.pagerGestureOverride
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
 import java.util.Locale
 import java.util.UUID
+import kotlin.coroutines.resume
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.time.Duration.Companion.milliseconds
 
 private data object MainRoute : NavKey
 private data object ThemeRoute : NavKey
@@ -258,8 +273,17 @@ private class BrowserRoute(val url: String, val imageLinkKey: String?, val sessi
     val contentKey = "browser:${UUID.randomUUID()}"
 }
 
+private fun NavKey.privateAlbumAccessKey(): String? = when (this) {
+    is GalleryAlbumRoute -> "album:$albumId"
+    is GalleryAlbumEditorRoute -> albumId?.let { "editor:$it" }
+    is GalleryImageRoute -> "image:$albumId:$imageId"
+    is GalleryCropRoute -> "crop:$albumId:$imageId:$uri:$photoEditor"
+    else -> null
+}
+
 private data class GalleryAlbumEditorFields(
     val name: TextFieldState,
+    val isPrivate: Boolean,
     val sensitive: MutableState<Boolean>,
     val randomBrowse: MutableState<Boolean>,
     val randomAlbum: MutableState<Boolean>,
@@ -305,6 +329,10 @@ internal fun MeowraScreen(
     viewport: IntSize,
     configurations: ConfigurationState,
     gallery: GalleryStore,
+    privateAlbumSession: PrivateAlbumSession,
+    authenticatePrivateAlbum: (String, (Boolean) -> Unit) -> Unit,
+    privateAlbumAuthTimeout: PrivateAlbumAuthTimeout,
+    onPrivateAlbumAuthTimeoutChange: (PrivateAlbumAuthTimeout) -> Unit,
     launchCount: Long,
     rootAvailable: Boolean?,
     hiddenGalleryStorage: Boolean,
@@ -327,7 +355,7 @@ internal fun MeowraScreen(
     onInteractionChange: (InteractionSettings) -> Unit,
     onBackgroundChange: (BackgroundSettings) -> Unit,
 ) {
-    val style = LocalMeowraStyle.current
+    (val canvas = background, val surface, val text, val secondaryText, val primary, val secondaryContainer, val tertiaryContainer, val accent, val outline, val caption) = LocalMeowraStyle.current
     val context = LocalContext.current
     val activity = LocalActivity.current
     val activityLifecycle = LocalLifecycleOwner.current.lifecycle
@@ -337,7 +365,6 @@ internal fun MeowraScreen(
     val buildNumber = PackageInfoCompat.getLongVersionCode(appInfo).toString()
     val version = stringResource(R.string.app_version, appInfo.versionName.orEmpty(), buildNumber)
     val material = appearance == Appearance.Material
-    val canvas = style.background
     val wallpaper = background.source == BackgroundSource.Wallpaper && background.wallpaperImage != null
     val hasArtwork = backgroundImage != null
     val showContentArtwork = hasArtwork && background.showOnContentPages
@@ -389,6 +416,47 @@ internal fun MeowraScreen(
     var composedBrowser by remember { mutableStateOf<BrowserRoute?>(null) }
     var resetLaunchCountUntil by remember(page, browserUrl, launchCount) { mutableLongStateOf(0L) }
     val scope = rememberCoroutineScope()
+    val privateAlbumTitle = stringResource(R.string.gallery_album_private)
+    val authTimeoutTitle = stringResource(R.string.gallery_private_album_auth_timeout)
+    val timeoutMillis = privateAlbumAuthTimeout.timeoutMillis
+    fun grantPrivateAlbumRoute(route: NavKey) {
+        if (timeoutMillis == 0L) route.privateAlbumAccessKey()?.let { privateAlbumSession.immediateRoutes[it] = Unit }
+    }
+    fun authorizeAlbum(album: GalleryAlbum, onAuthorized: () -> Unit) {
+        (val id, val isPrivate) = gallery.albums.firstOrNull { it.id == album.id } ?: return
+        if (!isPrivate || privateAlbumSession.isAuthenticated(id, timeoutMillis)) {
+            onAuthorized()
+        } else {
+            authenticatePrivateAlbum(privateAlbumTitle) { success ->
+                if (success) {
+                    if (timeoutMillis != 0L) privateAlbumSession.authenticate(id)
+                    onAuthorized()
+                }
+            }
+        }
+    }
+    fun canViewAlbum(album: GalleryAlbum, route: NavKey): Boolean = !album.isPrivate ||
+        if (timeoutMillis == 0L) route.privateAlbumAccessKey()?.let { it in privateAlbumSession.immediateRoutes } == true
+        else privateAlbumSession.isAuthenticated(album.id, timeoutMillis)
+    LaunchedEffect(privateAlbumSession, timeoutMillis) {
+        if (timeoutMillis != null && timeoutMillis > 0) {
+            snapshotFlow { privateAlbumSession.nextExpiryAt(timeoutMillis) }.collectLatest { expiresAt ->
+                if (expiresAt != null) {
+                    delay((expiresAt - SystemClock.elapsedRealtime()).coerceAtLeast(0).milliseconds)
+                    privateAlbumSession.expire(timeoutMillis)
+                }
+            }
+        }
+    }
+    DisposableEffect(activityLifecycle, privateAlbumSession, timeoutMillis) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && timeoutMillis != null && timeoutMillis > 0) {
+                privateAlbumSession.expire(timeoutMillis)
+            }
+        }
+        activityLifecycle.addObserver(observer)
+        onDispose { activityLifecycle.removeObserver(observer) }
+    }
     val browserRoutes = remember { mutableSetOf<BrowserRoute>() }
     val stack = remember {
         when (page) {
@@ -434,10 +502,20 @@ internal fun MeowraScreen(
         else -> if (openAlbumId != null) MeowraPage.Gallery.ordinal else page.ordinal
     }) { MeowraMainPages.size }
     val openAlbumEditor: (String?, ((GalleryAlbum) -> Unit)?) -> Unit = { albumId, onCreated ->
-        if (stack.lastOrNull() !is GalleryAlbumEditorRoute) {
-            editingAlbumId = albumId
-            albumEditorOpen = true
-            stack.add(GalleryAlbumEditorRoute(albumId, onCreated))
+        val source = stack.lastOrNull()
+        if (source != null && source !is GalleryAlbumEditorRoute) {
+            val open: () -> Unit = {
+                if (stack.lastOrNull() === source) {
+                    privateAlbumSession.privacyChange = null
+                    val route = GalleryAlbumEditorRoute(albumId, onCreated)
+                    if (albumId != null) grantPrivateAlbumRoute(route)
+                    editingAlbumId = albumId
+                    albumEditorOpen = true
+                    stack.add(route)
+                }
+            }
+            val album = gallery.albums.firstOrNull { it.id == albumId }
+            if (album != null) authorizeAlbum(album, open) else if (albumId == null) open()
         }
     }
     var importingBackground by remember { mutableStateOf(false) }
@@ -535,10 +613,12 @@ internal fun MeowraScreen(
         }
     }
     val onBack: () -> Unit = {
-        when (val route = stack.lastOrNull()) {
+        val route = stack.lastOrNull()
+        when (route) {
             is CropRoute -> closeCrop(false)
             is BrowserRoute -> if (composedBrowser !== route) closeBrowser(route)
             is GalleryAlbumEditorRoute -> if (!savingAlbum) {
+                privateAlbumSession.privacyChange = null
                 albumEditorOpen = false
                 editingAlbumId = null
                 stack.removeAt(stack.lastIndex)
@@ -571,6 +651,7 @@ internal fun MeowraScreen(
             }
             else -> navigate(MeowraPage.Settings)
         }
+        if (route != null && route !in stack) route.privateAlbumAccessKey()?.let { privateAlbumSession.immediateRoutes.remove(it) }
     }
     val changePage by rememberUpdatedState(onNavigate)
     LaunchedEffect(pager) {
@@ -580,6 +661,10 @@ internal fun MeowraScreen(
     }
     BackHandler(browserUrl == null && stack.lastOrNull() == MainRoute && (pager.currentPage != 0 || pager.targetPage != 0)) {
         navigate(MeowraPage.Home)
+    }
+    BackHandler(stack.lastOrNull() == MainRoute && pager.currentPage == 0 && pager.targetPage == 0 && activity != null) {
+        privateAlbumSession.clear()
+        activity?.finish()
     }
     BackHandler(stack.lastOrNull() is BrowserRoute && stack.lastOrNull() !== composedBrowser, onBack = onBack)
     LaunchedEffect(pager.currentPage) {
@@ -617,6 +702,7 @@ internal fun MeowraScreen(
             key(albumEditor.albumId) {
                 GalleryAlbumEditorFields(
                     name = rememberTextFieldState(initialText = album?.name.orEmpty()),
+                    isPrivate = privateAlbumSession.privacyChange?.isPrivate ?: (album?.isPrivate == true),
                     sensitive = rememberSaveable { mutableStateOf(album?.sensitive == true) },
                     randomBrowse = rememberSaveable { mutableStateOf(album?.randomBrowse == true) },
                     randomAlbum = rememberSaveable { mutableStateOf(album?.randomAlbum == true) },
@@ -768,21 +854,43 @@ internal fun MeowraScreen(
                         )
                         SettingGroup {
                             SettingRow(
-                                R.string.gallery_album_sensitive, 0, 3,
+                                R.string.gallery_album_private, 0, 4,
+                                icon = MiuixIcons.Symbol.Lock,
+                                summary = stringResource(R.string.gallery_album_private_summary),
+                                checked = albumFields.isPrivate, enabled = editable,
+                                onCheckedChange = { checked ->
+                                    if (editable && checked != albumFields.isPrivate) {
+                                        authenticatePrivateAlbum(privateAlbumTitle) { success ->
+                                            if (success && stack.lastOrNull() === albumEditor && !savingAlbum) {
+                                                val timestamp = SystemClock.elapsedRealtime()
+                                                privateAlbumSession.privacyChange = PrivateAlbumSession.PrivacyChange(checked, timestamp)
+                                                val albumId = albumEditor?.albumId
+                                                if (timeoutMillis != 0L && albumId != null &&
+                                                    gallery.albums.any { it.id == albumId && it.isPrivate }
+                                                ) {
+                                                    privateAlbumSession.authenticate(albumId, timestamp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                            SettingRow(
+                                R.string.gallery_album_sensitive, 1, 4,
                                 icon = MiuixIcons.Symbol.Hide,
                                 summary = stringResource(R.string.gallery_album_sensitive_summary),
                                 checked = albumFields.sensitive.value, enabled = editable,
                                 onCheckedChange = { albumFields.sensitive.value = it },
                             )
                             SettingRow(
-                                R.string.gallery_random_browse, 1, 3,
+                                R.string.gallery_random_browse, 2, 4,
                                 icon = MiuixIcons.Symbol.Slideshow,
                                 summary = stringResource(R.string.gallery_random_browse_summary),
                                 checked = albumFields.randomBrowse.value, enabled = editable,
                                 onCheckedChange = { albumFields.randomBrowse.value = it },
                             )
                             SettingRow(
-                                R.string.gallery_random_album, 2, 3,
+                                R.string.gallery_random_album, 3, 4,
                                 icon = MiuixIcons.Symbol.Sort2,
                                 summary = stringResource(R.string.gallery_random_album_summary),
                                 checked = albumFields.randomAlbum.value, enabled = editable,
@@ -799,6 +907,14 @@ internal fun MeowraScreen(
                     MeowraPage.GallerySettings -> GallerySettingsContent(
                         gallery, glassBackdrop = if (glassUi) backdrop else null, scope = scope,
                         hiddenStorage = hiddenGalleryStorage, storageBusy = galleryStorageBusy,
+                        privateAlbumAuthTimeout = privateAlbumAuthTimeout,
+                        onPrivateAlbumAuthTimeoutChange = { timeout ->
+                            if (timeout != privateAlbumAuthTimeout && stack.lastOrNull() == GallerySettingsRoute) {
+                                authenticatePrivateAlbum(authTimeoutTitle) { success ->
+                                    if (success && stack.lastOrNull() == GallerySettingsRoute) onPrivateAlbumAuthTimeoutChange(timeout)
+                                }
+                            }
+                        },
                         onSettingsChange = onGallerySettingsChange,
                     )
                     MeowraPage.ExtensionSettings -> ExtensionSettingsContent(
@@ -831,7 +947,7 @@ internal fun MeowraScreen(
                                     Symbol(
                                         MiuixIcons.Symbol.Next, null,
                                         Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                                        tint = style.secondaryText,
+                                        tint = secondaryText,
                                     )
                                 },
                             )
@@ -846,7 +962,7 @@ internal fun MeowraScreen(
                                     Symbol(
                                         MiuixIcons.Symbol.Next, null,
                                         Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                                        tint = style.secondaryText,
+                                        tint = secondaryText,
                                     )
                                 },
                             )
@@ -859,7 +975,7 @@ internal fun MeowraScreen(
                                     Symbol(
                                         MiuixIcons.Symbol.Next, null,
                                         Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                                        tint = style.secondaryText,
+                                        tint = secondaryText,
                                     )
                                 },
                             )
@@ -874,7 +990,7 @@ internal fun MeowraScreen(
                                     Symbol(
                                         MiuixIcons.Symbol.Next, null,
                                         Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                                        tint = style.secondaryText,
+                                        tint = secondaryText,
                                     )
                                 },
                             )
@@ -889,7 +1005,7 @@ internal fun MeowraScreen(
                                     Symbol(
                                         MiuixIcons.Symbol.Next, null,
                                         Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                                        tint = style.secondaryText,
+                                        tint = secondaryText,
                                     )
                                 },
                             )
@@ -919,17 +1035,17 @@ internal fun MeowraScreen(
                                         Text(
                                             stringResource(R.string.palette_preview), Modifier.padding(horizontal = 12.dp)
                                                 .semantics { heading() },
-                                            color = style.primary, style = MaterialTheme.typography.labelLarge,
+                                            color = primary, style = MaterialTheme.typography.labelLarge,
                                         )
                                     } else {
                                         MiuixText(
                                             stringResource(R.string.palette_preview), Modifier.padding(horizontal = 12.dp)
                                                 .semantics { heading() },
-                                            color = style.secondaryText, style = style.caption,
+                                            color = secondaryText, style = caption,
                                         )
                                     }
-                                    Row(Modifier.fillMaxWidth().clip(CircleShape).border(1.dp, style.outline, CircleShape)) {
-                                        listOf(style.primary, style.accent, style.secondaryContainer, style.tertiaryContainer, style.background)
+                                    Row(Modifier.fillMaxWidth().clip(CircleShape).border(1.dp, outline, CircleShape)) {
+                                        listOf(primary, accent, secondaryContainer, tertiaryContainer, canvas)
                                             .forEach { color -> Box(Modifier.weight(1f).size(32.dp).background(color)) }
                                     }
                                 }
@@ -1022,7 +1138,7 @@ internal fun MeowraScreen(
                                                 }
                                                 val modifier = Modifier.semantics { contentDescription = clear }
                                                 val icon: @Composable () -> Unit = {
-                                                    Symbol(MiuixIcons.Symbol.Close1, null, Modifier.size(18.dp), tint = style.secondaryText)
+                                                    Symbol(MiuixIcons.Symbol.Close1, null, Modifier.size(18.dp), tint = secondaryText)
                                                 }
                                                 if (material) FilledTonalIconButton(
                                                     clearPicture,
@@ -1162,10 +1278,16 @@ internal fun MeowraScreen(
                             },
                         onOpen = { album ->
                             if (stack.lastOrNull() == MainRoute) {
-                                focusManager.clearFocus()
-                                openAlbumId = album.id
-                                stack.add(GalleryAlbumRoute(album.id))
-                                onNavigate(MeowraPage.Gallery)
+                                authorizeAlbum(album) {
+                                    if (stack.lastOrNull() == MainRoute && pager.currentPage == MeowraPage.Gallery.ordinal) {
+                                        focusManager.clearFocus()
+                                        val route = GalleryAlbumRoute(album.id)
+                                        grantPrivateAlbumRoute(route)
+                                        openAlbumId = album.id
+                                        stack.add(route)
+                                        onNavigate(MeowraPage.Gallery)
+                                    }
+                                }
                             }
                         },
                         state = galleryGrid,
@@ -1196,7 +1318,7 @@ internal fun MeowraScreen(
                         Symbol(
                             MiuixIcons.Symbol.ChevronBackward, null,
                             Modifier.size(22.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                            tint = style.text,
+                            tint = text,
                         )
                     }
                     val modifier = Modifier.semantics { contentDescription = description }
@@ -1251,30 +1373,59 @@ internal fun MeowraScreen(
                         if (stack.lastOrNull() === albumEditor && !savingAlbum && albumFields != null && name != null &&
                             gallery.albums.none { it.id != albumEditor.albumId && it.name.equals(name, ignoreCase = true) }
                         ) {
+                            val existing = gallery.albums.firstOrNull { it.id == albumEditor.albumId }
+                            if (existing != null && !canViewAlbum(existing, albumEditor)) return@TopBarActionButton
+                            val isPrivate = albumFields.isPrivate
+                            val privacyChanged = isPrivate != (existing?.isPrivate == true)
+                            val privacyApprovedAt = privateAlbumSession.privacyChange?.takeIf { it.isPrivate == isPrivate }?.approvedAt
                             val sensitive = albumFields.sensitive.value
                             val randomBrowse = albumFields.randomBrowse.value
                             val randomAlbum = albumFields.randomAlbum.value
-                            savingAlbum = true
-                            focus.clearFocus()
-                            scope.launch {
-                                try {
-                                    val albumId = albumEditor.albumId
-                                    val savedAlbum = if (albumId == null) {
-                                        gallery.createAlbum(name, randomBrowse, randomAlbum, sensitive)
-                                    } else if (gallery.updateAlbumSettings(albumId, name, randomBrowse, randomAlbum, sensitive)) {
-                                        gallery.albums.find { it.id == albumId }
-                                    } else null
-                                    if (savedAlbum == null) {
-                                        Toast.makeText(context, R.string.gallery_album_save_failed, Toast.LENGTH_SHORT).show()
-                                    } else if (stack.lastOrNull() === albumEditor) {
-                                        savingAlbum = false
-                                        albumEditor.onCreated?.invoke(savedAlbum)
-                                        onBack()
+                            val save: (Long?) -> Unit = { approvedAt ->
+                                if (stack.lastOrNull() === albumEditor && !savingAlbum) {
+                                    savingAlbum = true
+                                    focus.clearFocus()
+                                    scope.launch {
+                                        try {
+                                            val albumId = albumEditor.albumId
+                                            val savedAlbum = if (albumId == null) {
+                                                gallery.createAlbum(name, randomBrowse, randomAlbum, sensitive, isPrivate)
+                                            } else {
+                                                when (gallery.updateAlbumSettings(albumId, name, randomBrowse, randomAlbum, sensitive, isPrivate)) {
+                                                    GalleryAlbumChangeResult.Failed -> null
+                                                    GalleryAlbumChangeResult.Completed -> gallery.albums.find { it.id == albumId }
+                                                    GalleryAlbumChangeResult.CleanupPending -> {
+                                                        Toast.makeText(context, R.string.gallery_album_cleanup_pending, Toast.LENGTH_LONG).show()
+                                                        gallery.albums.find { it.id == albumId }
+                                                    }
+                                                }
+                                            }
+                                            if (savedAlbum == null) {
+                                                Toast.makeText(context, R.string.gallery_album_save_failed, Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                if (!isPrivate) privateAlbumSession.revoke(savedAlbum.id)
+                                                else if (privacyChanged && approvedAt != null && timeoutMillis != 0L) {
+                                                    privateAlbumSession.authenticate(savedAlbum.id, approvedAt)
+                                                }
+                                                if (stack.lastOrNull() === albumEditor) {
+                                                    savingAlbum = false
+                                                    albumEditor.onCreated?.invoke(savedAlbum)
+                                                    onBack()
+                                                }
+                                            }
+                                        } finally {
+                                            savingAlbum = false
+                                        }
                                     }
-                                } finally {
-                                    savingAlbum = false
                                 }
                             }
+                            if (privacyChanged && (privacyApprovedAt == null ||
+                                    (timeoutMillis != null && timeoutMillis > 0 && SystemClock.elapsedRealtime() - privacyApprovedAt >= timeoutMillis))
+                            ) {
+                                authenticatePrivateAlbum(privateAlbumTitle) { success ->
+                                    if (success) save(SystemClock.elapsedRealtime())
+                                }
+                            } else save(privacyApprovedAt)
                         }
                     }
                 }
@@ -1298,7 +1449,7 @@ internal fun MeowraScreen(
                     material -> {
                         val colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = if (isAbout || hasArtwork || supportsEffects && bottomBar.blur && active) Color.Transparent else canvas,
-                            scrolledContainerColor = if (supportsEffects && bottomBar.blur && active) Color.Transparent else style.surface.copy(alpha = if (isAbout) 1f else cardAlpha),
+                            scrolledContainerColor = if (supportsEffects && bottomBar.blur && active) Color.Transparent else surface.copy(alpha = if (isAbout) 1f else cardAlpha),
                         )
                         if (isSubpage) {
                             TopAppBar(
@@ -1498,6 +1649,11 @@ internal fun MeowraScreen(
                                 openAlbumEditor(album.id, null)
                             }
                         },
+                        authorizeOperation = { action ->
+                            if (contextAlbumId == album.id && stack.lastOrNull() == MainRoute) authorizeAlbum(album) {
+                                if (contextAlbumId == album.id && stack.lastOrNull() == MainRoute) action()
+                            }
+                        },
                         backdrop = backdrop,
                         modifier = Modifier.padding(bottom = if (bottomBar.floating) floatingBarBottom else
                             maxOf(with(density) { barHeight.toDp() }, bottomInset + 64.dp) + 8.dp),
@@ -1524,6 +1680,47 @@ internal fun MeowraScreen(
             }
         }
     })
+    val showAlbumAccess by rememberUpdatedState<@Composable (NavKey, GalleryAlbum?, () -> Unit, @Composable (GalleryAlbum) -> Unit) -> Unit>(
+        { route, album, close, content ->
+            val active = stack.lastOrNull() == route
+            val albumPageState = rememberSaveableStateHolder()
+            LaunchedEffect(active, gallery.loaded, album == null) {
+                if (active && gallery.loaded && album == null) close()
+            }
+            if (album != null && canViewAlbum(album, route)) {
+                albumPageState.SaveableStateProvider(album.id) { content(album) }
+            } else if (album != null) {
+                LockedGalleryAlbum(album, close) {
+                    if (stack.lastOrNull() == route) authorizeAlbum(album) {
+                        if (stack.lastOrNull() == route) grantPrivateAlbumRoute(route)
+                    }
+                }
+            } else {
+                Box(Modifier.fillMaxSize().background(canvas), contentAlignment = Alignment.Center) {
+                    if (material) CircularWavyProgressIndicator() else MiuixProgressIndicator()
+                }
+            }
+        },
+    )
+    val protectedGalleryVisible = stack.any { route ->
+        val albumId = when (route) {
+            is GalleryAlbumRoute -> route.albumId
+            is GalleryAlbumEditorRoute -> route.albumId
+            is GalleryImageRoute -> route.albumId
+            is GalleryCropRoute -> route.albumId
+            else -> null
+        }
+        albumId != null && gallery.albums.any { it.id == albumId && it.isPrivate }
+    }
+    val window = activity?.window
+    if (protectedGalleryVisible) {
+        SideEffect { window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    } else {
+        LaunchedEffect(window) {
+            delay(500.milliseconds)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
     val content: @Composable () -> Unit = {
         NavDisplay(
             backStack = stack,
@@ -1553,8 +1750,14 @@ internal fun MeowraScreen(
             }
             entry<GalleryAlbumEditorRoute>(contentKey = { "gallery-album-editor:${it.albumId}" },
                 swipeDismiss = if (savingAlbum) NavSwipeDirection.None else swipeDismiss,
-            ) {
-                subpageEntry(MeowraPage.GalleryAlbumEditor, it)
+            ) { route ->
+                if (route.albumId == null) subpageEntry(MeowraPage.GalleryAlbumEditor, route)
+                else {
+                    val close = { if (stack.lastOrNull() == route) onBack() }
+                    val album = gallery.albums.firstOrNull { it.id == route.albumId }
+                    BackHandler(enabled = !usePredictiveBack && stack.lastOrNull() == route, onBack = close)
+                    showAlbumAccess(route, album, close) { subpageEntry(MeowraPage.GalleryAlbumEditor, route) }
+                }
             }
             entry<ConfigurationTestRoute>(contentKey = { it.contentKey }, swipeDismiss = NavSwipeDirection.None) { route ->
                 val close = { if (stack.lastOrNull() == route) onBack() }
@@ -1565,33 +1768,64 @@ internal fun MeowraScreen(
                 val close = { if (stack.lastOrNull() == route) onBack() }
                 BackHandler(enabled = !usePredictiveBack && stack.lastOrNull() == route, onBack = close)
                 val album = gallery.albums.firstOrNull { it.id == route.albumId }
-                val missing = gallery.loaded && album == null && stack.lastOrNull() == route
-                LaunchedEffect(missing) { if (missing) close() }
-                if (album != null) {
+                showAlbumAccess(route, album, close) { album ->
                     GalleryAlbumScreen(
                         gallery, album, close, floatingBarBottom,
                         showBackground = hasArtwork, artworkBackdrop = artworkBackdrop,
                         active = stack.lastOrNull() == route,
+                        canUseAlbum = { stack.lastOrNull() == route && canViewAlbum(album, route) },
+                        authorizeReorder = {
+                            if (album.isPrivate && timeoutMillis == 0L) {
+                                suspendCancellableCoroutine { result ->
+                                    authenticatePrivateAlbum(privateAlbumTitle) { success ->
+                                        result.resume(success && stack.lastOrNull() == route && canViewAlbum(album, route))
+                                    }
+                                }
+                            } else stack.lastOrNull() == route && canViewAlbum(album, route)
+                        },
+                        authorizeOperation = { action ->
+                            if (stack.lastOrNull() == route) authorizeAlbum(album) {
+                                if (stack.lastOrNull() == route) action()
+                            }
+                        },
                         onEditAlbum = {
                             if (stack.lastOrNull() == route) openAlbumEditor(album.id, null)
                         },
                         onCropCover = { imageId, uri ->
                             if (stack.lastOrNull() == route && (imageId != null || uri != null)) {
-                                coverCropImageId = imageId
-                                coverCropUri = uri
-                                stack.add(GalleryCropRoute(album.id, imageId, uri))
+                                authorizeAlbum(album) {
+                                    if (stack.lastOrNull() == route) {
+                                        coverCropImageId = imageId
+                                        coverCropUri = uri
+                                        val crop = GalleryCropRoute(album.id, imageId, uri)
+                                        grantPrivateAlbumRoute(crop)
+                                        stack.add(crop)
+                                    }
+                                }
                             }
                         },
                         onEditImage = { image ->
                             if (stack.lastOrNull() == route) {
-                                editingPhotoId = image.id
-                                stack.add(GalleryCropRoute(album.id, image.id, photoEditor = true))
+                                authorizeAlbum(album) {
+                                    if (stack.lastOrNull() == route) {
+                                        editingPhotoId = image.id
+                                        val crop = GalleryCropRoute(album.id, image.id, photoEditor = true)
+                                        grantPrivateAlbumRoute(crop)
+                                        stack.add(crop)
+                                    }
+                                }
                             }
                         },
                         onOpen = { image ->
                             if (stack.lastOrNull() == route) {
-                                galleryImageAnchorId = image.id
-                                stack.add(GalleryImageRoute(album.id, image.id))
+                                authorizeAlbum(album) {
+                                    if (stack.lastOrNull() == route) {
+                                        galleryImageAnchorId = image.id
+                                        val imageRoute = GalleryImageRoute(album.id, image.id)
+                                        grantPrivateAlbumRoute(imageRoute)
+                                        stack.add(imageRoute)
+                                    }
+                                }
                             }
                         },
                     )
@@ -1603,9 +1837,16 @@ internal fun MeowraScreen(
                 val album = gallery.albums.firstOrNull { it.id == route.albumId }
                 val missing = gallery.loaded && album?.images.isNullOrEmpty() && stack.lastOrNull() == route
                 LaunchedEffect(missing) { if (missing) close() }
-                if (album != null && album.images.isNotEmpty()) {
+                showAlbumAccess(route, album, close) { album ->
                     GalleryImageScreen(
                         gallery, route.albumId, album.images, route.imageId, randomBrowse = album.randomBrowse,
+                        authorizeAlbum = ::authorizeAlbum,
+                        canUseAlbum = { stack.lastOrNull() == route && canViewAlbum(album, route) },
+                        authorizeOperation = { action ->
+                            if (stack.lastOrNull() == route) authorizeAlbum(album) {
+                                if (stack.lastOrNull() == route) action()
+                            }
+                        },
                         showBackground = showContentArtwork,
                         backdrop = artworkBackdrop.takeIf { showContentArtwork },
                         active = stack.lastOrNull() == route,
@@ -1613,8 +1854,14 @@ internal fun MeowraScreen(
                         onEditedImageShown = { if (stack.lastOrNull() == route) editedImageToShow = null },
                         onEdit = { image ->
                             if (stack.lastOrNull() == route) {
-                                editingPhotoId = image.id
-                                stack.add(GalleryCropRoute(route.albumId, image.id, photoEditor = true))
+                                authorizeAlbum(album) {
+                                    if (stack.lastOrNull() == route) {
+                                        editingPhotoId = image.id
+                                        val crop = GalleryCropRoute(route.albumId, image.id, photoEditor = true)
+                                        grantPrivateAlbumRoute(crop)
+                                        stack.add(crop)
+                                    }
+                                }
                             }
                         },
                         onRotate = activity?.let { owner ->
@@ -1633,64 +1880,71 @@ internal fun MeowraScreen(
             entry<GalleryCropRoute>(contentKey = { "gallery-crop:${it.albumId}:${it.photoEditor}:${it.imageId ?: it.uri}" }, swipeDismiss = NavSwipeDirection.None) { route ->
                 val active = stack.lastOrNull() == route
                 BackHandler(enabled = active && (!usePredictiveBack || savingGalleryCrop), onBack = onBack)
-                val source = gallery.albums.firstOrNull { it.id == route.albumId }?.images
-                    ?.firstOrNull { it.id == route.imageId }
-                val file = source?.file
-                val loaded = gallery.loaded
-                val image by produceState(BackgroundImage(), route, file, loaded) {
-                    if (file != null || route.uri != null) {
-                        value = withContext(Dispatchers.IO) {
-                            val bitmap = runCatching {
-                                if (file != null) decodeImageBitmap(file) else route.uri?.let { decodeImageBitmap(context, it) }
-                            }.getOrNull()
-                            BackgroundImage(bitmap, failed = bitmap == null)
-                        }
-                    } else if (loaded) value = BackgroundImage(failed = true)
-                }
-                Box(Modifier.fillMaxSize().then(pageInsets)) {
-                    BackgroundCropScreen(
-                        image.bitmap, failed = image.failed, initialCrop = BackgroundCrop(), viewport = viewport,
-                        onBack = { if (stack.lastOrNull() == route) onBack() },
-                        albumCover = !route.photoEditor, photoEditor = route.photoEditor, saving = savingGalleryCrop,
-                        onApply = { crop ->
-                            val bitmap = image.bitmap
-                            if (bitmap != null && stack.lastOrNull() == route && !savingGalleryCrop) {
-                                savingGalleryCrop = true
-                                scope.launch {
-                                    try {
-                                        if (route.photoEditor) {
-                                            val edited = source?.let {
-                                                val name = context.getString(R.string.gallery_photo_edit_name, it.name.substringBeforeLast('.'))
-                                                gallery.addEditedImage(route.albumId, it.id, crop, name)
-                                            }
-                                            if (edited == null) {
-                                                Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
-                                            } else if (stack.lastOrNull() == route) {
-                                                Snapshot.withMutableSnapshot {
-                                                    editingPhotoId = null
-                                                    stack.removeAt(stack.lastIndex)
-                                                    if (stack.lastOrNull() is GalleryImageRoute) {
-                                                        editedImageToShow = edited.id
-                                                    } else {
-                                                        galleryImageAnchorId = edited.id
-                                                        stack.add(GalleryImageRoute(route.albumId, edited.id))
+                val album = gallery.albums.firstOrNull { it.id == route.albumId }
+                val close = { if (stack.lastOrNull() == route) onBack() }
+                showAlbumAccess(route, album, close) { album ->
+                    val source = album.images.firstOrNull { it.id == route.imageId }
+                    val editedImageName = if (route.photoEditor && source != null) {
+                        stringResource(R.string.gallery_photo_edit_name, source.name.substringBeforeLast('.'))
+                    } else null
+                    val loaded = gallery.loaded
+                    val image by produceState(BackgroundImage(), route, source?.file, source?.encrypted, loaded) {
+                        if (source != null || route.uri != null) {
+                            value = withContext(Dispatchers.IO) {
+                                val bitmap = runCatching {
+                                    if (source != null) decodeImageBitmap(source) else route.uri?.let { decodeImageBitmap(context, it) }
+                                }.getOrNull()
+                                BackgroundImage(bitmap, failed = bitmap == null)
+                            }
+                        } else if (loaded) value = BackgroundImage(failed = true)
+                    }
+                    Box(Modifier.fillMaxSize().then(pageInsets)) {
+                        BackgroundCropScreen(
+                            image.bitmap, failed = image.failed, initialCrop = BackgroundCrop(), viewport = viewport,
+                            onBack = { if (stack.lastOrNull() == route) onBack() },
+                            albumCover = !route.photoEditor, photoEditor = route.photoEditor, saving = savingGalleryCrop,
+                            onApply = { crop ->
+                                val bitmap = image.bitmap
+                                if (bitmap != null && canViewAlbum(album, route) && stack.lastOrNull() == route && !savingGalleryCrop) {
+                                    savingGalleryCrop = true
+                                    scope.launch {
+                                        try {
+                                            if (route.photoEditor) {
+                                                val edited = if (source != null && editedImageName != null) {
+                                                    gallery.addEditedImage(route.albumId, source.id, crop, editedImageName)
+                                                } else null
+                                                if (edited == null) {
+                                                    Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
+                                                } else if (stack.lastOrNull() == route) {
+                                                    Snapshot.withMutableSnapshot {
+                                                        editingPhotoId = null
+                                                        stack.removeAt(stack.lastIndex)
+                                                        route.privateAlbumAccessKey()?.let { privateAlbumSession.immediateRoutes.remove(it) }
+                                                        if (stack.lastOrNull() is GalleryImageRoute) {
+                                                            editedImageToShow = edited.id
+                                                        } else {
+                                                            galleryImageAnchorId = edited.id
+                                                            val imageRoute = GalleryImageRoute(route.albumId, edited.id)
+                                                            grantPrivateAlbumRoute(imageRoute)
+                                                            stack.add(imageRoute)
+                                                        }
                                                     }
+                                                    Toast.makeText(context, R.string.gallery_photo_edit_saved, Toast.LENGTH_SHORT).show()
                                                 }
-                                                Toast.makeText(context, R.string.gallery_photo_edit_saved, Toast.LENGTH_SHORT).show()
+                                            } else if (gallery.setAlbumCover(route.albumId, route.imageId, bitmap, crop)) {
+                                                savingGalleryCrop = false
+                                                if (stack.lastOrNull() == route) onBack()
+                                            } else {
+                                                Toast.makeText(context, R.string.gallery_cover_save_failed, Toast.LENGTH_SHORT).show()
                                             }
-                                        } else if (gallery.setAlbumCover(route.albumId, route.imageId, bitmap, crop)) {
+                                        } finally {
                                             savingGalleryCrop = false
-                                            if (stack.lastOrNull() == route) onBack()
-                                        } else {
-                                            Toast.makeText(context, R.string.gallery_cover_save_failed, Toast.LENGTH_SHORT).show()
                                         }
-                                    } finally {
-                                        savingGalleryCrop = false
                                     }
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
             }
             entry<BrowserRoute>(contentKey = { it.contentKey }, swipeDismiss = NavSwipeDirection.None) { route ->
@@ -1709,6 +1963,7 @@ internal fun MeowraScreen(
                 BrowserScreen(route.url, route.session, browserSettings, gallery,
                     lifecycle = activityLifecycle, pickConfiguration = { configurations.pickEnabled() }, showBackground = showContentArtwork,
                     highQualitySave = highQualitySave,
+                    authorizeAlbum = ::authorizeAlbum,
                     isRouteActive = { stack.lastOrNull() === route },
                     onCreateAlbum = { onCreated ->
                         if (stack.lastOrNull() == route) openAlbumEditor(null, onCreated)
@@ -1732,7 +1987,15 @@ internal fun MeowraScreen(
             }
         }
     }
-    CompositionLocalProvider(LocalBackgroundCardAlpha provides cardAlpha) {
+    val unlockedPrivateAlbumIds = buildSet {
+        for (album in gallery.albums) {
+            if (album.isPrivate && privateAlbumSession.isAuthenticated(album.id, timeoutMillis)) add(album.id)
+        }
+    }
+    CompositionLocalProvider(
+        LocalBackgroundCardAlpha provides cardAlpha,
+        LocalUnlockedPrivateAlbumIds provides unlockedPrivateAlbumIds,
+    ) {
         Box(Modifier.fillMaxSize().background(canvas)) {
             if (hasArtwork) {
                 BackgroundArtwork(
@@ -1754,6 +2017,33 @@ internal fun MeowraScreen(
                     Box(Modifier.fillMaxSize().then(
                         if (dialogLayer == null) Modifier else Modifier.layerBackdrop(dialogLayer),
                     )) { content() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LockedGalleryAlbum(album: GalleryAlbum, onBack: () -> Unit, onUnlock: () -> Unit) {
+    val style = LocalMeowraStyle.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Column(Modifier.fillMaxSize().background(style.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        GalleryDetailTopBar(
+            title = album.name,
+            subtitle = stringResource(R.string.gallery_album_private),
+            navigationIcon = {
+                GalleryIconButton(MiuixIcons.Symbol.ChevronBackward, R.string.navigate_back, onBack, mirrored = rtl)
+            },
+            actions = {},
+        )
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Symbol(MiuixIcons.Symbol.Lock, null, Modifier.size(40.dp), tint = style.secondaryText)
+                val label = stringResource(R.string.gallery_album_unlock)
+                if (style.appearance == Appearance.Material) {
+                    Button(onUnlock, ButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape)) { Text(label) }
+                } else {
+                    MiuixTextButton(label, onUnlock, colors = MiuixButtonDefaults.textButtonColorsPrimary(), cornerRadius = 24.dp)
                 }
             }
         }
@@ -1844,7 +2134,9 @@ private fun AboutContent(version: String, phase: State<Float>, scroll: ScrollSta
                     translationX = 5.dp.toPx()
                     translationY = 4.dp.toPx() - 3.dp.toPx() * sin(phase.value)
                 }
-                .clickable(role = Role.Button) { uriHandler.openUri("https://www.pixiv.net/artworks/101563417") },
+                .clickable(interactionSource = null, indication = null, role = Role.Button) {
+                    uriHandler.openUri("https://www.pixiv.net/artworks/101563417")
+                },
             contentScale = ContentScale.Fit,
         )
         Spacer(Modifier.size(10.dp))

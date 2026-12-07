@@ -43,6 +43,7 @@ internal fun MeowraActionDialog(
     destructive: Boolean = false,
     extraActionLabel: String? = null,
     onExtraAction: () -> Unit = {},
+    centered: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val cancel = dismissLabel ?: stringResource(android.R.string.cancel)
@@ -102,11 +103,12 @@ internal fun MeowraActionDialog(
                 }
             }
         }
+        val largeScreen = if (centered) true else null
         if (glass) {
             GlassDialog(onDismissRequest = onDismiss, show = true, backdrop = LocalActionDialogBackdrop.current,
-                title = title, content = body)
+                title = title, largeScreen = largeScreen, content = body)
         } else {
-            WindowDialog(show = true, title = title, onDismissRequest = onDismiss, content = body)
+            WindowDialog(show = true, title = title, onDismissRequest = onDismiss, largeScreen = largeScreen, content = body)
         }
     }
 }

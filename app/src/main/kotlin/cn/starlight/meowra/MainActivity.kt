@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import cn.starlight.meowra.browser.BrowserLoadingIndicator
 import cn.starlight.meowra.ui.AppLanguage
@@ -60,7 +61,10 @@ import cn.starlight.meowra.ui.PaletteStyle
 import cn.starlight.meowra.ui.ThemeMode
 import cn.starlight.meowra.ui.ThemePalette
 import cn.starlight.meowra.ui.MeowraPage
+import cn.starlight.meowra.ui.PrivateAlbumAuthTimeout
 import cn.starlight.meowra.ui.screen.MeowraScreen
+import cn.starlight.meowra.util.PrivateAlbumAuthentication
+import cn.starlight.meowra.util.PrivateAlbumSession
 import cn.starlight.meowra.util.SystemUtil
 import cn.starlight.meowra.util.backgroundColor
 import cn.starlight.meowra.util.backgroundFile
@@ -74,6 +78,8 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
+    private val privateAlbumAuthentication = PrivateAlbumAuthentication(this)
+    private val privateAlbumSession by lazy { ViewModelProvider(this)[PrivateAlbumSession::class.java] }
     private var language by mutableStateOf(AppLanguage.System)
     private var rootAvailable by mutableStateOf<Boolean?>(null)
 
@@ -103,6 +109,11 @@ class MainActivity : ComponentActivity() {
         var configurations by mutableStateOf(preferences.readConfigurations())
         var launchCount by mutableLongStateOf(preferences.getLong("browser_launch_count", 0L))
         var highQualitySave by mutableStateOf(preferences.getBoolean("high_quality_save", false))
+        var privateAlbumAuthTimeout by mutableStateOf(
+            preferences.getString("gallery_private_album_auth_timeout", null).let { saved ->
+                PrivateAlbumAuthTimeout.entries.firstOrNull { it.name == saved }
+            } ?: PrivateAlbumAuthTimeout.FifteenMinutes,
+        )
         var gallerySettings by mutableStateOf(
             GallerySettings(
                 maskSensitiveContent = preferences.getBoolean("gallery_mask_sensitive_content", false),
@@ -239,6 +250,16 @@ class MainActivity : ComponentActivity() {
                             viewport = viewport,
                             configurations = configurations,
                             gallery = gallery,
+                            privateAlbumSession = privateAlbumSession,
+                            authenticatePrivateAlbum = privateAlbumAuthentication::authenticate,
+                            privateAlbumAuthTimeout = privateAlbumAuthTimeout,
+                            onPrivateAlbumAuthTimeoutChange = { timeout ->
+                                if (privateAlbumAuthTimeout != timeout) {
+                                    privateAlbumSession.clear()
+                                    privateAlbumAuthTimeout = timeout
+                                    preferences.edit { putString("gallery_private_album_auth_timeout", timeout.name) }
+                                }
+                            },
                             hiddenGalleryStorage = gallery.storageLocation == GalleryStorageLocation.Hidden,
                             galleryStorageBusy = gallery.migrating,
                             launchCount = launchCount,
@@ -360,6 +381,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        privateAlbumAuthentication.cancel()
+        super.onDestroy()
     }
 
     // 重新检测语言

@@ -90,6 +90,24 @@ internal class BrowserSession(private val scope: CoroutineScope) {
         historyJob?.cancel()
     }
 
+    fun jumpToPage(position: Int): Boolean {
+        if (closed || position < 1) return false
+        var entry = position - 1
+        for ((pageIndex, page) in pages.withIndex()) {
+            if (entry < page.historySize) {
+                val alreadySelected = pageIndex == index && entry == page.historyIndex
+                if (!page.moveToHistoryIndex(entry)) return false
+                if (!alreadySelected) {
+                    cancelJson()
+                    index = pageIndex
+                }
+                return true
+            }
+            entry -= page.historySize
+        }
+        return false
+    }
+
     fun cancelJson() {
         pendingJson?.result?.cancel()
         pendingJson = null

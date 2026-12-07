@@ -26,6 +26,7 @@ private val projectReferences = listOf(
         ProjectReference("Jetpack Compose", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/compose"),
         ProjectReference("Compose Material 3", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/compose-material3"),
         ProjectReference("AndroidX Activity", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/activity"),
+        ProjectReference("AndroidX Biometric", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/biometric"),
         ProjectReference("AndroidX Core", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/core"),
         ProjectReference("AndroidX Lifecycle", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/lifecycle"),
         ProjectReference("AndroidX Annotation", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/annotation"),

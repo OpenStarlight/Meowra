@@ -27,6 +27,11 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/gallery_paths" />
         </provider>
+        <provider
+            android:name=".util.GalleryPrivateShareProvider"
+            android:authorities="${applicationId}.gallery-private"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

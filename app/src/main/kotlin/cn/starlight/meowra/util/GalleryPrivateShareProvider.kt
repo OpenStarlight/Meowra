@@ -1,0 +1,83 @@
+package cn.starlight.meowra.util
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.provider.OpenableColumns
+import cn.starlight.meowra.ui.GalleryImage
+import kotlinx.coroutines.Dispatchers
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.EmptyCoroutineContext
+
+class GalleryPrivateShareProvider : ContentProvider() {
+    override fun onCreate() = true
+
+    override fun getType(uri: Uri): String? = shares[uri]?.takeIf { it.isActive }?.image?.mime
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+    ): Cursor {
+        val columns = projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        return MatrixCursor(columns).apply {
+            shares[uri]?.takeIf { it.isActive }?.let { share ->
+                addRow(columns.map { if (it == OpenableColumns.DISPLAY_NAME) share.image.name else null })
+            }
+        }
+    }
+
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        val share = shares[uri]?.takeIf { it.isActive && mode == "r" } ?: throw FileNotFoundException()
+        val (reader, writer) = try {
+            ParcelFileDescriptor.createReliablePipe()
+        } catch (error: IOException) {
+            throw FileNotFoundException().apply { initCause(error) }
+        }
+        Dispatchers.IO.dispatch(EmptyCoroutineContext, Runnable {
+            val output = ParcelFileDescriptor.AutoCloseOutputStream(writer)
+            try {
+                openGalleryImage(share.image).use { input -> input.copyTo(output) }
+            } catch (_: Exception) {
+                runCatching { writer.closeWithError("Unable to read image") }
+            } finally {
+                runCatching { output.close() }
+            }
+        })
+        return reader
+    }
+
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = throw UnsupportedOperationException()
+
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int =
+        throw UnsupportedOperationException()
+
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int =
+        throw UnsupportedOperationException()
+
+    private data class Share(val image: GalleryImage, val expiresAt: Long) {
+        val isActive get() = SystemClock.elapsedRealtime() < expiresAt
+    }
+
+    companion object {
+        private val shares = ConcurrentHashMap<Uri, Share>()
+
+        internal fun createUri(context: Context, image: GalleryImage): Uri {
+            shares.entries.removeIf { !it.value.isActive }
+            return Uri.Builder().scheme("content").authority("${context.packageName}.gallery-private")
+                .appendPath(UUID.randomUUID().toString()).build().also {
+                    shares[it] = Share(image, SystemClock.elapsedRealtime() + 5 * 60 * 1000L)
+                }
+        }
+    }
+}

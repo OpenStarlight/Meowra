@@ -24,6 +24,11 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,9 +45,8 @@ import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.GalleryAlbum
 import cn.starlight.meowra.ui.GalleryStore
-import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
-import cn.starlight.meowra.ui.widget.GalleryPhoto
+import cn.starlight.meowra.ui.widget.GalleryAlbumCover
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.glass.GlassCard
@@ -52,6 +56,7 @@ import top.yukonga.miuix.kmp.utils.PressFeedbackType
 @Composable
 internal fun GalleryDestinationDialog(
     store: GalleryStore,
+    authorizeAlbum: (GalleryAlbum, () -> Unit) -> Unit,
     selectedId: String?,
     onSelectionChange: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -63,8 +68,14 @@ internal fun GalleryDestinationDialog(
 ) {
     val albums = store.albums.filterNot { it.id == excludedAlbumId }
     val loaded = store.loaded
-    val maskSensitiveContent = LocalGallerySettings.current.maskSensitiveContent
     val selected = albums.firstOrNull { it.id == selectedId } ?: albums.singleOrNull()
+    val confirmableAlbumId by rememberUpdatedState(selected?.id?.takeIf { enabled && loaded })
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val dialogOpen = remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        dialogOpen.value = true
+        onDispose { dialogOpen.value = false }
+    }
     val style = LocalMeowraStyle.current
     val material = style.appearance == Appearance.Material
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
@@ -73,7 +84,15 @@ internal fun GalleryDestinationDialog(
         onDismiss = onDismiss,
         confirmLabel = stringResource(confirmLabel),
         canConfirm = enabled && loaded && selected != null,
-        onConfirm = { if (enabled && loaded && selected != null) onSelect(selected) },
+        onConfirm = {
+            if (enabled && loaded && selected != null) {
+                authorizeAlbum(selected) {
+                    if (dialogOpen.value && confirmableAlbumId == selected.id) {
+                        store.albums.firstOrNull { it.id == selected.id && it.isPrivate == selected.isPrivate }?.let(currentOnSelect)
+                    }
+                }
+            }
+        },
         extraActionLabel = if (loaded && onCreateAlbum != null) stringResource(R.string.gallery_create) else null,
         onExtraAction = onCreateAlbum ?: {},
     ) {
@@ -104,10 +123,10 @@ internal fun GalleryDestinationDialog(
                         val count = pluralStringResource(R.plurals.gallery_image_count, album.images.size, album.images.size)
                         val onClick: () -> Unit = { if (enabled) onSelectionChange(album.id) }
                         val image: @Composable () -> Unit = {
-                            val cover = album.cover
-                            val thumbnail = Modifier.size(46.dp).clip(RoundedCornerShape(9.dp))
-                            if (cover != null) GalleryPhoto(cover, thumbnail, masked = maskSensitiveContent && album.sensitive)
-                            else Box(thumbnail.background(style.primary.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                            val thumbnail = Modifier.size(46.dp).clip(RoundedCornerShape(9.dp)).then(
+                                if (album.cover == null) Modifier.background(style.primary.copy(alpha = 0.1f)) else Modifier,
+                            )
+                            GalleryAlbumCover(album, thumbnail, 20.dp, style.primary) {
                                 Icon(painterResource(R.drawable.ic_nav_gallery), null, Modifier.size(20.dp), tint = style.primary)
                             }
                         }

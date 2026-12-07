@@ -24,6 +24,7 @@ import cn.starlight.meowra.ui.GallerySettings
 import cn.starlight.meowra.ui.GalleryStorageLocation
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.LocalGallerySettings
+import cn.starlight.meowra.ui.PrivateAlbumAuthTimeout
 import cn.starlight.meowra.ui.widget.SettingCombo
 import cn.starlight.meowra.ui.widget.SettingGroup
 import cn.starlight.meowra.ui.widget.SettingRow
@@ -35,6 +36,7 @@ import top.yukonga.miuix.kmp.icon.symbol.AppData
 import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.MoveFile
 import top.yukonga.miuix.kmp.icon.symbol.Prohibit
+import top.yukonga.miuix.kmp.icon.symbol.Timer
 
 private enum class GalleryStorageAction(val location: GalleryStorageLocation, val isTransfer: Boolean) {
     UseApp(GalleryStorageLocation.App, false),
@@ -50,6 +52,8 @@ internal fun GallerySettingsContent(
     scope: CoroutineScope,
     hiddenStorage: Boolean,
     storageBusy: Boolean,
+    privateAlbumAuthTimeout: PrivateAlbumAuthTimeout,
+    onPrivateAlbumAuthTimeoutChange: (PrivateAlbumAuthTimeout) -> Unit,
     onSettingsChange: (GallerySettings) -> Unit,
 ) {
     val context = LocalContext.current
@@ -148,5 +152,16 @@ internal fun GallerySettingsContent(
             enabled = storageActionsEnabled,
             onClick = { requestStorageAction(GalleryStorageAction.TransferFromStorage) },
         )
+    }
+    SettingGroup {
+        SettingCombo(
+            R.string.gallery_private_album_auth_timeout,
+            PrivateAlbumAuthTimeout.entries.map { stringResource(it.label) },
+            privateAlbumAuthTimeout.ordinal, 0, 1, glassBackdrop,
+            icon = MiuixIcons.Symbol.Timer,
+            summary = stringResource(R.string.gallery_private_album_auth_timeout_summary),
+        ) { index ->
+            onPrivateAlbumAuthTimeoutChange(PrivateAlbumAuthTimeout.entries[index])
+        }
     }
 }

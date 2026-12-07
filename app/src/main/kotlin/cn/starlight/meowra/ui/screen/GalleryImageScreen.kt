@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.Appearance
+import cn.starlight.meowra.ui.GalleryAlbum
+import cn.starlight.meowra.ui.GalleryAlbumChangeResult
 import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.LocalMeowraStyle
@@ -115,6 +117,9 @@ internal fun GalleryImageScreen(
     images: List<GalleryImage>,
     initialImageId: String,
     randomBrowse: Boolean,
+    authorizeAlbum: (GalleryAlbum, () -> Unit) -> Unit,
+    authorizeOperation: (() -> Unit) -> Unit,
+    canUseAlbum: () -> Boolean,
     showBackground: Boolean = false,
     backdrop: Backdrop? = null,
     active: Boolean = true,
@@ -176,6 +181,7 @@ internal fun GalleryImageScreen(
     val canAct = { !pager.isScrollInProgress && pages.getOrNull(pager.settledPage)?.id == image.id }
     GalleryPictureActions(
         store, albumId, image, onDeleted = onBack, onEdit = { onEdit(image) }, onMoved = onBack,
+        authorizeAlbum = authorizeAlbum, authorizeOperation = authorizeOperation, canUseAlbum = canUseAlbum,
     ) { pictureActions, enabled ->
         val back: @Composable () -> Unit = {
             GalleryHeaderButton(MiuixIcons.Symbol.ChevronBackward, R.string.navigate_back, mirrored = rtl,
@@ -258,6 +264,9 @@ internal fun GalleryPictureActions(
     onDeleted: () -> Unit = {},
     onEdit: (() -> Unit)? = null,
     onMoved: (() -> Unit)? = null,
+    authorizeAlbum: ((GalleryAlbum, () -> Unit) -> Unit)? = null,
+    authorizeOperation: (() -> Unit) -> Unit = { it() },
+    canUseAlbum: () -> Boolean = { true },
     content: @Composable (List<GalleryPictureAction>, Boolean) -> Unit,
 ) {
     val appearance = LocalMeowraStyle.current.appearance
@@ -265,15 +274,15 @@ internal fun GalleryPictureActions(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var working by remember(image.id) { mutableStateOf(false) }
-    var renaming by rememberSaveable(image.id) { mutableStateOf(false) }
-    var deleting by rememberSaveable(image.id) { mutableStateOf(false) }
-    var choosingDestination by rememberSaveable(image.id) { mutableStateOf(false) }
+    var renaming by remember(image.id) { mutableStateOf(false) }
+    var deleting by remember(image.id) { mutableStateOf(false) }
+    var choosingDestination by remember(image.id) { mutableStateOf(false) }
     val failed = { Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show() }
     var pendingSaveId by rememberSaveable { mutableStateOf<String?>(null) }
     val saveDocument = rememberLauncherForActivityResult(CreateDocument(image.mime)) { uri ->
         val imageId = pendingSaveId
         pendingSaveId = null
-        if (uri != null) {
+        if (uri != null && canUseAlbum()) {
             working = true
             scope.launch {
                 try {
@@ -292,68 +301,83 @@ internal fun GalleryPictureActions(
                 MiuixIcons.Symbol.Pin, if (image.pinned) R.string.gallery_image_unpin else R.string.gallery_image_pin,
                 selected = image.pinned,
             ) {
-                working = true
-                scope.launch {
-                    try {
-                        if (!store.setPinned(albumId, image.id, !image.pinned)) failed()
-                    } finally {
-                        working = false
+                authorizeOperation {
+                    working = true
+                    scope.launch {
+                        try {
+                            if (!store.setPinned(albumId, image.id, !image.pinned)) failed()
+                        } finally {
+                            working = false
+                        }
                     }
                 }
             },
-            GalleryPictureAction(MiuixIcons.Symbol.Edit, R.string.gallery_image_rename) { renaming = true },
+            GalleryPictureAction(MiuixIcons.Symbol.Edit, R.string.gallery_image_rename) {
+                authorizeOperation { renaming = true }
+            },
             GalleryPictureAction(MiuixIcons.Symbol.Share, R.string.gallery_image_share) {
-                working = true
-                scope.launch {
-                    try {
-                        val uri = galleryShareUri(context, image.file, image.name)
-                        val share = Intent(Intent.ACTION_SEND).apply {
-                            type = image.mime
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            clipData = ClipData.newRawUri(image.name, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                authorizeOperation {
+                    working = true
+                    scope.launch {
+                        try {
+                            val uri = galleryShareUri(context, image)
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = image.mime
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                clipData = ClipData.newRawUri(image.name, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(share, null))
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            failed()
+                        } finally {
+                            working = false
                         }
-                        context.startActivity(Intent.createChooser(share, null))
-                    } catch (error: Exception) {
-                        if (error is CancellationException) throw error
-                        failed()
-                    } finally {
-                        working = false
                     }
                 }
             },
             GalleryPictureAction(MiuixIcons.Symbol.More, R.string.gallery_image_more, options = buildList {
                 add(R.string.gallery_image_save_to_album to {
-                    if (!working && pendingSaveId == null) {
-                        pendingSaveId = image.id
-                        runCatching { saveDocument.launch(image.name) }.onFailure {
-                            pendingSaveId = null
-                            failed()
+                    authorizeOperation {
+                        if (!working && pendingSaveId == null) {
+                            pendingSaveId = image.id
+                            runCatching { saveDocument.launch(image.name) }.onFailure {
+                                pendingSaveId = null
+                                failed()
+                            }
                         }
                     }
                 })
                 if (onEdit != null) add(R.string.gallery_edit_photo to onEdit)
-                if (onMoved != null) add(R.string.gallery_image_move_to_album to { choosingDestination = true })
+                if (onMoved != null && authorizeAlbum != null) {
+                    add(R.string.gallery_image_move_to_album to { authorizeOperation { choosingDestination = true } })
+                }
                 add((if (image.sensitive) R.string.gallery_image_unmark_sensitive else R.string.gallery_image_mark_sensitive) to {
-                    working = true
-                    scope.launch {
-                        try {
-                            if (!store.setSensitive(albumId, image.id, !image.sensitive)) failed()
-                        } finally {
-                            working = false
+                    authorizeOperation {
+                        working = true
+                        scope.launch {
+                            try {
+                                if (!store.setSensitive(albumId, image.id, !image.sensitive)) failed()
+                            } finally {
+                                working = false
+                            }
                         }
                     }
                 })
             }) {},
-            GalleryPictureAction(MiuixIcons.Symbol.Delete, R.string.gallery_image_delete) { deleting = true },
+            GalleryPictureAction(MiuixIcons.Symbol.Delete, R.string.gallery_image_delete) {
+                authorizeOperation { deleting = true }
+            },
         ),
         !working && pendingSaveId == null,
     )
 
-    if (choosingDestination && onMoved != null) {
+    if (choosingDestination && onMoved != null && authorizeAlbum != null) {
         var destinationId by rememberSaveable(image.id) { mutableStateOf<String?>(null) }
         GalleryDestinationDialog(
             store = store,
+            authorizeAlbum = authorizeAlbum,
             selectedId = destinationId,
             onSelectionChange = { destinationId = it },
             onDismiss = { if (!working) choosingDestination = false },
@@ -361,13 +385,18 @@ internal fun GalleryPictureActions(
             confirmLabel = R.string.gallery_image_move,
             enabled = !working,
             onSelect = { album ->
-                if (!working) {
+                if (choosingDestination && !working && canUseAlbum()) {
                     working = true
                     scope.launch {
                         try {
-                            if (store.moveImage(albumId, image.id, album.id)) {
+                            val result = store.moveImage(albumId, image.id, album.id)
+                            if (result != GalleryAlbumChangeResult.Failed) {
                                 choosingDestination = false
-                                Toast.makeText(context, context.getString(R.string.gallery_image_moved, album.name), Toast.LENGTH_SHORT).show()
+                                if (result == GalleryAlbumChangeResult.CleanupPending) {
+                                    Toast.makeText(context, R.string.gallery_album_cleanup_pending, Toast.LENGTH_LONG).show()
+                                } else {
+                                    Toast.makeText(context, context.getString(R.string.gallery_image_moved, album.name), Toast.LENGTH_SHORT).show()
+                                }
                                 onMoved()
                             } else failed()
                         } finally {
@@ -387,12 +416,14 @@ internal fun GalleryPictureActions(
                 name.none { it == '/' || it == '\\' || it.isISOControl() },
             onDismiss = { renaming = false },
             onConfirm = {
-                working = true
-                scope.launch {
-                    try {
-                        if (store.renameImage(albumId, image.id, name)) renaming = false else failed()
-                    } finally {
-                        working = false
+                if (canUseAlbum()) {
+                    working = true
+                    scope.launch {
+                        try {
+                            if (store.renameImage(albumId, image.id, name)) renaming = false else failed()
+                        } finally {
+                            working = false
+                        }
                     }
                 }
             },
@@ -417,15 +448,17 @@ internal fun GalleryPictureActions(
             destructive = true,
             onDismiss = { deleting = false },
             onConfirm = {
-                working = true
-                scope.launch {
-                    try {
-                        if (store.deleteImage(albumId, image.id)) {
-                            deleting = false
-                            onDeleted()
-                        } else failed()
-                    } finally {
-                        working = false
+                if (canUseAlbum()) {
+                    working = true
+                    scope.launch {
+                        try {
+                            if (store.deleteImage(albumId, image.id)) {
+                                deleting = false
+                                onDeleted()
+                            } else failed()
+                        } finally {
+                            working = false
+                        }
                     }
                 }
             },

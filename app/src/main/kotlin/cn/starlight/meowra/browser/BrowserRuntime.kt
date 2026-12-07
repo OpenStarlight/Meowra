@@ -721,6 +721,14 @@ internal class BrowserPage(
         return offset == 0 || moveInHistory(offset)
     }
 
+    fun moveToHistoryIndex(index: Int): Boolean {
+        if (closed.get()) return false
+        updateHistory()
+        if (index !in 0 until historySize) return false
+        val offset = index - historyIndex
+        return offset == 0 || moveInHistory(offset)
+    }
+
     suspend fun captureImage(highQualitySave: Boolean, isSelected: () -> Boolean): BrowserImage? {
         if (closed.get()) return null
         val request = navigation

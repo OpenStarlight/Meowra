@@ -32,13 +32,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absolutePadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
@@ -52,6 +58,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -82,6 +89,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -105,8 +114,10 @@ import cn.starlight.meowra.ui.ImageConfiguration
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.ContentSystemBars
 import cn.starlight.meowra.ui.widget.LocalActionDialogBackdrop
+import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
 import cn.starlight.meowra.ui.widget.contentSafeDrawing
+import cn.starlight.meowra.ui.widget.os4TextFieldColors
 import cn.starlight.meowra.util.saveImageToAlbum
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -120,11 +131,13 @@ import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
@@ -187,6 +200,7 @@ internal fun BrowserScreen(
     highQualitySave: Boolean,
     showBackground: Boolean = false,
     isRouteActive: () -> Boolean,
+    authorizeAlbum: (GalleryAlbum, () -> Unit) -> Unit,
     onCreateAlbum: ((GalleryAlbum) -> Unit) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -365,6 +379,7 @@ internal fun BrowserScreen(
     galleryImage?.takeIf { active }?.let { image ->
         GalleryDestinationDialog(
             store = gallery,
+            authorizeAlbum = authorizeAlbum,
             selectedId = selectedGalleryAlbumId,
             onSelectionChange = { selectedGalleryAlbumId = it },
             onCreateAlbum = {
@@ -377,7 +392,7 @@ internal fun BrowserScreen(
                 }
             },
             onSelect = { album ->
-                if (galleryImage === image) {
+                if (isRouteActive() && galleryImage === image) {
                     galleryImage = null
                     save(image, album)
                 }
@@ -391,9 +406,49 @@ internal fun BrowserScreen(
     val pageCount = pages.sumOf { it.historySize }
     val awaitingJson = pendingJson != null
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    var editingPage by remember(session) { mutableStateOf(false) }
+    val jumpLabel = stringResource(R.string.browser_jump_to_page)
+    if (editingPage && active) {
+        val initial = pagePosition.toString()
+        val field = rememberTextFieldState(initialText = initial, initialSelection = TextRange(0, initial.length))
+        val target = field.text.toString().trim().toIntOrNull()
+        val validTarget = target != null && target in 1..pageCount
+        val fieldLabel = stringResource(R.string.browser_page_number)
+        val rangeHint = stringResource(R.string.setting_value_dialog_range, 1, pageCount)
+        val fieldModifier = Modifier.fillMaxWidth()
+        val keyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
+        MeowraActionDialog(
+            title = jumpLabel, onDismiss = { editingPage = false }, confirmLabel = stringResource(R.string.browser_jump),
+            canConfirm = validTarget && !movingHistoryState.value,
+            centered = true,
+            onConfirm = {
+                if (target != null && !movingHistoryState.value && isRouteActive() && session.jumpToPage(target)) editingPage = false
+            },
+        ) {
+            if (style.appearance == Appearance.Material) {
+                OutlinedTextField(
+                    state = field, modifier = fieldModifier, label = { Text(fieldLabel) },
+                    keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine, isError = !validTarget,
+                    supportingText = { Text(rangeHint) },
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (glass) {
+                        GlassTextField(
+                            field, fieldModifier, colors = os4TextFieldColors(), label = fieldLabel,
+                            keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine,
+                        )
+                    } else {
+                        MiuixTextField(field, fieldModifier, label = fieldLabel, keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine)
+                    }
+                    MiuixText(rangeHint, style = style.caption, color = style.secondaryText)
+                }
+            }
+        }
+    }
     val saveMenuBackdrop = if (glass && showBackground) LocalActionDialogBackdrop.current else null
     var saveAnchor by remember { mutableStateOf(Rect.Zero) }
-    val labels = listOf(R.string.browser_download_to_album, R.string.browser_save_to_gallery)
+    val labels = listOf(R.string.browser_save_to_gallery, R.string.browser_download_to_album)
     val chromeSemantics = if (chromeVisible) Modifier else Modifier.semantics { hideFromAccessibility() }
     val choose: (Int) -> Unit = choose@{ action ->
         saveMenuVisible = false
@@ -407,7 +462,7 @@ internal fun BrowserScreen(
                 }
                 when {
                     image == null -> Toast.makeText(context, R.string.browser_image_save_failed, Toast.LENGTH_SHORT).show()
-                    action == 1 -> {
+                    labels[action] == R.string.browser_save_to_gallery -> {
                         selectedGalleryAlbumId = null
                         galleryImage = image
                     }
@@ -428,7 +483,7 @@ internal fun BrowserScreen(
             Modifier.fillMaxSize()
                 .then(if (showBackground) Modifier else Modifier.background(webBackground))
                 .drawBehind { drawRect(Color.Black, alpha = blackout) }
-                .windowInsetsPadding(WindowInsets.contentSafeDrawing),
+                .windowInsetsPadding(WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)),
         ) {
             Box(Modifier.fillMaxWidth().height(64.dp).clipToBounds()) {
                 androidx.compose.animation.AnimatedVisibility(
@@ -454,13 +509,21 @@ internal fun BrowserScreen(
                                         if (awaitingJson) precedingPageCount + (page?.historySize ?: 0) + 1 else pagePosition,
                                         if (awaitingJson) pageCount + 1 else pageCount,
                                     )
-                                    if (style.appearance == Appearance.Material) {
-                                        Text(
-                                            position, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        )
-                                    } else {
-                                        MiuixText(position, Modifier.padding(horizontal = 4.dp), color = style.text, style = style.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val positionModifier = Modifier.height(48.dp).clip(CircleShape).clickable(
+                                        interactionSource = null, indication = null,
+                                        enabled = active && chromeVisible && pageCount > 0 && !movingHistoryState.value,
+                                        onClickLabel = jumpLabel, role = Role.Button,
+                                        onClick = { editingPage = true },
+                                    ).padding(horizontal = 4.dp)
+                                    Box(positionModifier, contentAlignment = Alignment.Center) {
+                                        if (style.appearance == Appearance.Material) {
+                                            Text(
+                                                position, color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            )
+                                        } else {
+                                            MiuixText(position, color = style.text, style = style.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                     BrowserButton(R.string.browser_next_page, enabled = pagePosition < pageCount, grouped = true) { moveHistory(BrowserHistoryMove.Next) }
                                 }
@@ -496,7 +559,7 @@ internal fun BrowserScreen(
                     onRelease = { it.showPage(null, null, null) },
                     update = { host ->
                         host.setRouteActive(active)
-                        val canSwipe = { isRouteActive() && !movingHistoryState.value && !saveMenuVisible && galleryImage == null }
+                        val canSwipe = { isRouteActive() && !movingHistoryState.value && !editingPage && !saveMenuVisible && galleryImage == null }
                         host.onSwipe = { direction ->
                             canSwipe() && moveHistory(if (direction < 0) BrowserHistoryMove.Previous else BrowserHistoryMove.Next)
                         }

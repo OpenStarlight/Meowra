@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +14,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -22,25 +24,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
+import cn.starlight.meowra.browser.BrowserLoadingIndicator
 import cn.starlight.meowra.ui.AppLanguage
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.browser.BrowserSettings
 import cn.starlight.meowra.browser.BrowserUserAgent
+import cn.starlight.meowra.browser.BrowserWarmup
 import cn.starlight.meowra.ui.BackgroundCrop
 import cn.starlight.meowra.ui.BackgroundCropRatio
 import cn.starlight.meowra.ui.BackgroundSettings
 import cn.starlight.meowra.ui.BackgroundSource
 import cn.starlight.meowra.ui.BottomBarSettings
 import cn.starlight.meowra.ui.GallerySettings
+import cn.starlight.meowra.ui.GalleryStorageLocation
+import cn.starlight.meowra.ui.HiddenGalleryMoveResult
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.InteractionSettings
 import cn.starlight.meowra.ui.LocalGallerySettings
@@ -56,6 +64,7 @@ import cn.starlight.meowra.ui.screen.MeowraScreen
 import cn.starlight.meowra.util.SystemUtil
 import cn.starlight.meowra.util.backgroundColor
 import cn.starlight.meowra.util.backgroundFile
+import cn.starlight.meowra.util.pruneGalleryShares
 import cn.starlight.meowra.util.rememberBackgroundBitmap
 import cn.starlight.meowra.util.readConfigurations
 import cn.starlight.meowra.util.writeConfigurations
@@ -84,10 +93,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        lifecycleScope.launch { rootAvailable = SystemUtil.hasRoot() }
         val gallery = GalleryStore(applicationContext)
+        lifecycleScope.launch {
+            val available = SystemUtil.hasRoot()
+            gallery.initializeRoot(available)
+            rootAvailable = available
+        }
+        lifecycleScope.launch(Dispatchers.IO) { pruneGalleryShares(applicationContext) }
         var configurations by mutableStateOf(preferences.readConfigurations())
         var launchCount by mutableLongStateOf(preferences.getLong("browser_launch_count", 0L))
+        var highQualitySave by mutableStateOf(preferences.getBoolean("high_quality_save", false))
         var gallerySettings by mutableStateOf(
             GallerySettings(
                 maskSensitiveContent = preferences.getBoolean("gallery_mask_sensitive_content", false),
@@ -100,6 +115,10 @@ class MainActivity : ComponentActivity() {
                 userAgent = BrowserUserAgent.entries.firstOrNull {
                     it.name == preferences.getString("browser_user_agent_preset", null)
                 } ?: BrowserUserAgent.System,
+                loadingIndicator = preferences.getString("browser_loading_indicator", null).let { saved ->
+                    BrowserLoadingIndicator.entries.firstOrNull { it.name == saved }
+                } ?: BrowserLoadingIndicator.Timeout,
+                pixivRefererFix = preferences.getBoolean("pixiv_referer_fix", false),
             ),
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && preferences.contains("language")) {
@@ -164,6 +183,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             var page by rememberSaveable { mutableStateOf(MeowraPage.Home) }
             var viewport by remember { mutableStateOf(IntSize.Zero) }
+            val view = LocalView.current
+            val warmBrowser = page == MeowraPage.Home && viewport != IntSize.Zero &&
+                configurations.enabledIds.isNotEmpty()
+            LaunchedEffect(warmBrowser, view) {
+                if (warmBrowser) {
+                    withFrameNanos { view.post { BrowserWarmup.start(applicationContext) } }
+                }
+            }
             val scope = rememberCoroutineScope()
             val wallpaper = background.source == BackgroundSource.Wallpaper && background.wallpaperImage != null
             val picture = rememberBackgroundBitmap(when {
@@ -212,9 +239,12 @@ class MainActivity : ComponentActivity() {
                             viewport = viewport,
                             configurations = configurations,
                             gallery = gallery,
+                            hiddenGalleryStorage = gallery.storageLocation == GalleryStorageLocation.Hidden,
+                            galleryStorageBusy = gallery.migrating,
                             launchCount = launchCount,
                             rootAvailable = rootAvailable,
                             browserSettings = browserSettings,
+                            highQualitySave = highQualitySave,
                             onNavigate = { page = it },
                             onConfigurationsChange = {
                                 configurations = it
@@ -232,13 +262,31 @@ class MainActivity : ComponentActivity() {
                                 gallerySettings = it
                                 preferences.edit { putBoolean("gallery_mask_sensitive_content", it.maskSensitiveContent) }
                             },
+                            onHiddenGalleryStorageChange = { enabled ->
+                                if (rootAvailable == true && !gallery.migrating) {
+                                    lifecycleScope.launch {
+                                        val message = when (gallery.setHiddenStorage(enabled)) {
+                                            HiddenGalleryMoveResult.Completed -> null
+                                            HiddenGalleryMoveResult.CleanupPending -> R.string.gallery_move_cleanup_pending
+                                            HiddenGalleryMoveResult.Failed -> R.string.gallery_move_failed
+                                        }
+                                        message?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_LONG).show() }
+                                    }
+                                }
+                            },
                             onBrowserSettingsChange = {
                                 browserSettings = it
                                 preferences.edit {
                                     putBoolean("swap_browser_buttons", it.swapButtons)
                                     putBoolean("browser_disable_cache", it.disableCache)
                                     putString("browser_user_agent_preset", it.userAgent.name)
+                                    putString("browser_loading_indicator", it.loadingIndicator.name)
+                                    putBoolean("pixiv_referer_fix", it.pixivRefererFix)
                                 }
+                            },
+                            onHighQualitySaveChange = {
+                                highQualitySave = it
+                                preferences.edit { putBoolean("high_quality_save", it) }
                             },
                             onAppearanceChange = {
                                 appearance = it

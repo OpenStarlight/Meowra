@@ -30,6 +30,7 @@ private val projectReferences = listOf(
         ProjectReference("AndroidX Lifecycle", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/lifecycle"),
         ProjectReference("AndroidX Annotation", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/annotation"),
         ProjectReference("AndroidX ExifInterface", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/exifinterface"),
+        ProjectReference("AndroidX WebKit", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/webkit"),
         ProjectReference("Kotlin", "JetBrains and Kotlin contributors", "Apache-2.0", "https://github.com/JetBrains/kotlin"),
         ProjectReference("kotlinx.coroutines", "JetBrains Team and contributors", "Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines"),
         ProjectReference("MaterialKolor", "Jordon de Hoog", "MIT", "https://github.com/jordond/materialkolor"),

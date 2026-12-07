@@ -2,4 +2,5 @@
 <paths>
     <files-path name="gallery_images" path="gallery/images/" />
     <external-path name="gallery_storage_images" path="Meowra/images/" />
+    <cache-path name="gallery_share" path="gallery-share/" />
 </paths>

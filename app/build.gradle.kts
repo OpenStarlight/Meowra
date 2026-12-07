@@ -23,8 +23,8 @@ android {
         applicationId = "cn.starlight.meowra"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10001
-        versionName = "1.1.0"
+        versionCode = 10002
+        versionName = "1.2.0"
     }
 
     releaseSigning.getProperty("storeFile")?.let { path ->
@@ -64,6 +64,7 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.exifinterface)
+    implementation(libs.androidx.webkit)
     implementation(libs.material.color.utilities)
     implementation(libs.miuix.ui)
     implementation(libs.miuix.glass)

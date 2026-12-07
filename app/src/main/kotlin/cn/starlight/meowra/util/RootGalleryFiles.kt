@@ -1,0 +1,459 @@
+package cn.starlight.meowra.util
+
+import android.util.Base64
+import android.util.Log
+import java.io.Closeable
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.UUID
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+internal object RootGalleryFiles {
+    val directory = File("/data/meowra")
+    private val imageDirectory = File(directory, "images")
+    private val imageName = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.[a-z0-9]{1,12}")
+    private val sha256 = Regex("[0-9a-f]{64}")
+    private val deadline = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "RootGalleryDeadline").apply { isDaemon = true }
+    }.apply { removeOnCancelPolicy = true }
+
+    fun contains(file: File): Boolean =
+        file.absolutePath == directory.path || file.absolutePath.startsWith("${directory.path}/")
+
+    fun prepare() {
+        RootCommand(
+            "prepare directories",
+            $$"""
+            umask 077
+            for location in '$${directory.path}' '$${imageDirectory.path}'; do
+                if [ ! -e "$location" ] && [ ! -L "$location" ]; then
+                    /system/bin/mkdir -m 700 "$location" || exit 1
+                    /system/bin/chown 0:0 "$location" || exit 1
+                fi
+                check_directory "$location"
+                for temporary in "$location"/.gallery-????????-????-????-????-????????????; do
+                    [ -f "$temporary" ] && [ ! -L "$temporary" ] || continue
+                    [ "$(/system/bin/stat -c '%u:%g:%a:%h' "$temporary")" = '0:0:600:1' ] || continue
+                    /system/bin/find "$temporary" -maxdepth 0 -type f -mtime +1 -exec /system/bin/rm -f {} \;
+                done
+            done
+            exit 0
+            """.trimIndent(), discardOutput = true,
+        ).use { it.finish() }
+    }
+
+    fun exists(file: File): Boolean = RootCommand("check file", fileScript(file, $$"""
+        if check_file "$file"; then printf 1; else printf 0; fi
+        """.trimIndent())).use { command ->
+        val answer = command.input.read()
+        val end = command.input.read()
+        command.finish()
+        if (end != -1 || (answer != '1'.code && answer != '0'.code)) throw IOException()
+        answer == '1'.code
+    }
+
+    fun isFile(file: File): Boolean = exists(file)
+
+    fun existingFiles(files: Collection<File>): Set<File> = inspectFiles(files, hash = false).keys
+
+    fun checksums(files: Collection<File>): Map<File, String> = inspectFiles(files, hash = true)
+
+    private fun inspectFiles(files: Collection<File>, hash: Boolean): Map<File, String> {
+        val paths = files.associateBy { checkedPath(it).path }
+        val inspect = if (hash) {
+            $$"""
+                digest="$(/system/bin/toybox sha256sum < "$file")" || exit 1
+                printf '%s %s\n' "$file" "${digest%% *}"
+            """.trimIndent()
+        } else $$"printf '%s\\n' \"$file\""
+        return buildMap {
+            for (chunk in paths.keys.chunked(32)) {
+                RootCommand(
+                    if (hash) "hash files" else "check files",
+                    $$"""
+                    $$fileChecks
+                    for file in $${chunk.joinToString(" ") { "'$it'" }}; do
+                        if check_file "$file"; then
+                            $$inspect
+                        fi
+                    done
+                    """.trimIndent(), timeoutSeconds = 120,
+                ).use { command ->
+                    command.input.bufferedReader().forEachLine { line ->
+                        val path = line.substringBefore(' ')
+                        if (path !in chunk) throw IOException()
+                        val digest = if (hash) {
+                            val hex = line.substringAfter(' ', "")
+                            if (!sha256.matches(hex)) throw IOException()
+                            Base64.encodeToString(hex.hexToByteArray(), Base64.NO_WRAP)
+                        } else {
+                            if (line != path) throw IOException()
+                            ""
+                        }
+                        if (put(paths.getValue(path), digest) != null) throw IOException()
+                    }
+                    command.finish()
+                }
+            }
+        }
+    }
+
+    fun inputStream(file: File): InputStream = openFile(file, allowMissing = false) ?: throw IOException()
+
+    fun readIndex(file: File): ByteArray? = openFile(file, allowMissing = true)?.use { it.readBytes() }
+
+    private fun openFile(file: File, allowMissing: Boolean): InputStream? {
+        val onMissing = if (allowMissing) "printf '\n'; exit $?" else "exit 1"
+        val command = RootCommand("read file", fileScript(file, $$"""
+            if ! check_file "$file"; then
+                $$onMissing
+            fi
+            /system/bin/stat -c %s "$file" || exit 1
+            exec /system/bin/timeout -s KILL 110 /system/bin/cat "$file"
+            """.trimIndent()), timeoutSeconds = 120)
+        try {
+            val size = command.readFileSize(command.input, allowMissing)
+            if (size == null) {
+                command.close()
+                return null
+            }
+            return object : InputStream() {
+                private var remaining = size
+                private var finished = false
+
+                override fun read(): Int = command.input.read().also { read -> record(if (read < 0) -1 else 1) }
+
+                override fun read(buffer: ByteArray, offset: Int, count: Int): Int =
+                    command.input.read(buffer, offset, count).also { record(it) }
+
+                private fun record(count: Int) {
+                    if (count < 0 && !finished) {
+                        command.finish()
+                        if (remaining != 0L) throw IOException()
+                        finished = true
+                    } else if (count >= 0) {
+                        remaining = remaining?.minus(count)
+                        remaining?.let { if (it < 0L) throw IOException() }
+                    }
+                }
+
+                override fun close() = command.close()
+            }
+        } catch (exception: Exception) {
+            command.close()
+            throw exception
+        }
+    }
+
+    fun readFiles(files: Collection<File>, consume: (File, InputStream) -> Unit) {
+        for (chunk in files.chunked(32)) {
+            RootCommand("read files", $$"""
+                $$fileChecks
+                for file in $${chunk.joinToString(" ") { "'${checkedPath(it).path}'" }}; do
+                    [ ! -L "$file" ] && [ -f "$file" ] || exit 1
+                    metadata="$(/system/bin/stat -c '%u:%g:%a:%h:%s' "$file")" || exit 1
+                    case "$metadata" in
+                        0:0:600:1:*) printf '%s\n' "${metadata##*:}" || exit 1 ;;
+                        *) exit 1 ;;
+                    esac
+                    /system/bin/timeout -s KILL 110 /system/bin/cat "$file" || exit 1
+                done
+                """.trimIndent(), timeoutSeconds = 120).use { command ->
+                command.output.close()
+                val input = command.input.buffered(64 * 1024)
+                for (file in chunk) {
+                    var remaining = command.readFileSize(input) ?: throw IOException()
+                    consume(file, object : InputStream() {
+                        override fun read(): Int {
+                            if (remaining == 0L) return -1
+                            val byte = input.read()
+                            if (byte == -1) {
+                                command.finish()
+                                throw IOException()
+                            }
+                            remaining--
+                            return byte
+                        }
+
+                        override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+                            if (offset < 0 || count < 0 || offset > buffer.size - count) throw IndexOutOfBoundsException()
+                            if (count == 0) return 0
+                            if (remaining == 0L) return -1
+                            val read = input.read(buffer, offset, minOf(count.toLong(), remaining).toInt())
+                            if (read == -1) {
+                                command.finish()
+                                throw IOException()
+                            }
+                            remaining -= read
+                            return read
+                        }
+                    })
+                    if (remaining != 0L) throw IOException()
+                    command.renewDeadline()
+                }
+                if (input.read() != -1) throw IOException()
+                command.finish()
+            }
+        }
+    }
+
+    private fun RootCommand.readFileSize(input: InputStream, allowMissing: Boolean = false): Long? {
+        val size = buildString {
+            while (true) {
+                val char = input.read()
+                if (char == '\n'.code) break
+                if (char == -1) finish()
+                if (char !in '0'.code..'9'.code || length == 19) throw IOException()
+                append(char.toChar())
+            }
+        }
+        if (allowMissing && size.isEmpty()) {
+            if (input.read() != -1) throw IOException()
+            finish()
+            return null
+        }
+        return size.toLongOrNull() ?: throw IOException()
+    }
+
+    fun writeAtomically(file: File, write: (OutputStream) -> Unit) {
+        val temporary = File(file.absoluteFile.parentFile, ".gallery-${UUID.randomUUID()}")
+        val temp = "temporary='${temporary.path}'"
+        var published = false
+        try {
+            RootCommand("write temporary file", fileScript(file, $$"""
+                $$temp
+                check_file "$file"
+                umask 077
+                set -C
+                /system/bin/timeout -s KILL 110 /system/bin/toybox dd bs=65536 conv=fsync > "$temporary" || exit 1
+                /system/bin/chown 0:0 "$temporary" || exit 1
+                check_file "$temporary" || exit 1
+                """.trimIndent()), discardOutput = true, timeoutSeconds = 120).use { command ->
+                command.output.use(write)
+                command.finish()
+            }
+            // 回调成功并且写入完成之后才发布文件
+            RootCommand("publish temporary file", fileScript(file, $$"""
+                $$temp
+                check_file "$temporary" || exit 1
+                check_file "$file"
+                /system/bin/mv -f "$temporary" "$file" || exit 1
+                """.trimIndent()), discardOutput = true).use { it.finish() }
+            published = true
+        } finally {
+            if (!published) runCatching {
+                RootCommand("remove temporary file", fileScript(file, $$"""
+                    $$temp
+                    if check_file "$temporary"; then exec /system/bin/rm -f "$temporary"; fi
+                    """.trimIndent()), discardOutput = true).use { it.finish() }
+            }
+        }
+    }
+
+    fun copyFrom(files: Map<File, Pair<File, String>>): Long {
+        data class Copy(val source: File, val target: File, val temporary: File, val digest: String, val size: Long)
+
+        val copies = files.map { (source, destination) ->
+            val (target, expectedChecksum) = destination
+            val input = source.absoluteFile
+            if (contains(input) || input.canonicalFile != input || !input.isFile) throw IOException()
+            val checksum = Base64.decode(expectedChecksum, Base64.NO_WRAP)
+            if (checksum.size != 32 || Base64.encodeToString(checksum, Base64.NO_WRAP) != expectedChecksum) throw IOException()
+            val output = checkedPath(target)
+            val temporary = File(output.parentFile, ".gallery-${UUID.randomUUID()}")
+            Copy(input, output, temporary, checksum.toHexString(), input.length())
+        }
+        val batchSupported = copies.size > 1 && RootCommand("check copy capabilities", """
+            if /system/bin/toybox dd iflag=count_bytes count=0 status=none < /dev/null > /dev/null; then
+                printf 1
+            else
+                printf 0
+            fi
+            """.trimIndent()).use { command ->
+            val supported = command.input.read()
+            command.finish()
+            when (supported) {
+                '1'.code -> true
+                '0'.code -> false
+                else -> throw IOException()
+            }
+        }
+
+        val buffer = ByteArray(64 * 1024)
+        var copied = 0L
+        var end = 0
+        while (end < copies.size) {
+            val start = end++
+            var batchBytes = copies[start].size
+            while (batchSupported && end < copies.size && end - start < 32 && copies[end].size <= 64L * 1024 * 1024 - batchBytes) {
+                batchBytes += copies[end++].size
+            }
+            val batch = copies.subList(start, end)
+            val commands = batch.joinToString("\n") { copy ->
+                val limit = if (batchSupported) " iflag=count_bytes count=${copy.size}" else ""
+                "copy_file '${copy.target.path}' '${copy.temporary.path}' '${copy.digest}' ${copy.size}$limit"
+            }
+            RootCommand("copy files into gallery", $$"""
+                $$fileChecks
+                root_group="$(/system/bin/id -g)" || exit 1
+                umask 077
+                set -C
+                temporary=''
+                trap '[ -z "$temporary" ] || /system/bin/rm -f "$temporary"' EXIT
+                copy_file() {
+                    file=$1
+                    expected=$3
+                    size=$4
+                    [ ! -e "$file" ] && [ ! -L "$file" ] || exit 1
+                    [ ! -e "$2" ] && [ ! -L "$2" ] || exit 1
+                    exec 3>"$2" || exit 1
+                    temporary=$2
+                    shift 4
+                    /system/bin/timeout -s KILL 110 /system/bin/toybox dd bs=65536 conv=fsync status=none "$@" >&3 || exit 1
+                    exec 3>&-
+                    if [ "$root_group" != 0 ]; then /system/bin/chown 0:0 "$temporary" || exit 1; fi
+                    [ -f "$temporary" ] && [ ! -L "$temporary" ] &&
+                        [ "$(/system/bin/stat -c '%u:%g:%a:%h:%s' "$temporary")" = "0:0:600:1:$size" ] || exit 1
+                    digest="$(/system/bin/toybox sha256sum < "$temporary")" || exit 1
+                    [ "${digest%% *}" = "$expected" ] || exit 1
+                    [ ! -e "$file" ] && [ ! -L "$file" ] || exit 1
+                    /system/bin/mv -n "$temporary" "$file" || exit 1
+                    [ ! -e "$temporary" ] && [ ! -L "$temporary" ] || exit 1
+                    temporary=''
+                }
+                $$commands
+                """.trimIndent(), discardOutput = true, timeoutSeconds = 120,
+            ).use { command ->
+                try {
+                    command.output.use { output ->
+                        for (copy in batch) {
+                            copy.source.inputStream().use { input ->
+                                var remaining = copy.size
+                                while (remaining > 0) {
+                                    val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                                    if (read < 0) throw IOException()
+                                    output.write(buffer, 0, read)
+                                    remaining -= read
+                                }
+                                if (input.read() != -1) throw IOException()
+                            }
+                        }
+                    }
+                } catch (exception: IOException) {
+                    runCatching { command.finish() }
+                    throw exception
+                }
+                command.finish()
+            }
+            copied += batchBytes
+        }
+        return copied
+    }
+
+    fun delete(file: File): Boolean {
+        delete(listOf(file))
+        return true
+    }
+
+    fun delete(files: Collection<File>) {
+        val paths = files.map { checkedPath(it).path }.distinct()
+        for (chunk in paths.chunked(32)) {
+            RootCommand(
+                "delete files",
+                $$"""
+                $$fileChecks
+                set --
+                for file in $${chunk.joinToString(" ") { "'$it'" }}; do
+                    if check_file "$file"; then set -- "$@" "$file"; fi
+                done
+                if [ "$#" -ne 0 ]; then exec /system/bin/rm -f "$@"; fi
+                """.trimIndent(), discardOutput = true,
+            ).use { it.finish() }
+        }
+    }
+
+    private fun checkedPath(file: File): File {
+        val path = file.absoluteFile
+        if (path != File(directory, "albums.json") && (path.parentFile != imageDirectory || !imageName.matches(path.name))) {
+            throw IOException()
+        }
+        return path
+    }
+
+    private fun fileScript(file: File, script: String): String =
+        "$fileChecks\nfile='${checkedPath(file).path}'\n$script"
+
+    private val fileChecks = $$"""
+        check_directory '$${directory.path}'
+        check_directory '$${imageDirectory.path}'
+        check_file() {
+            [ ! -L "$1" ] || exit 1
+            [ -e "$1" ] || return 1
+            [ -f "$1" ] && [ "$(/system/bin/stat -c '%u:%g:%a:%h' "$1")" = '0:0:600:1' ] || exit 1
+        }
+    """.trimIndent()
+
+    private class RootCommand(
+        private val operation: String,
+        script: String,
+        discardOutput: Boolean = false,
+        private val timeoutSeconds: Long = 25,
+    ) : Closeable {
+        private val startedAt = System.nanoTime()
+        private var exitReported = false
+        private val process = ProcessBuilder("su", "-c", $$"""
+            [ "$(/system/bin/id -u)" = 0 ] || exit 1
+            check_directory() {
+                [ ! -L "$1" ] && [ -d "$1" ] && [ -r "$1" ] && [ -w "$1" ] && [ -x "$1" ] &&
+                    [ "$(/system/bin/stat -c '%u:%g:%a' "$1")" = '0:0:700' ] || exit 1
+            }
+            """.trimIndent() + "\n" + script).redirectError(File("/dev/null")).apply {
+            if (discardOutput) redirectOutput(File("/dev/null"))
+        }.start()
+        private var timeout = scheduleDeadline()
+
+        private fun scheduleDeadline() = deadline.schedule(Runnable {
+            if (process.isAlive) {
+                Log.w("RootGallery", "$operation reached the ${timeoutSeconds}s deadline, killing Root process")
+                process.destroyForcibly()
+            }
+        }, timeoutSeconds, TimeUnit.SECONDS)
+
+        fun renewDeadline() {
+            if (timeout.cancel(false)) timeout = scheduleDeadline()
+        }
+
+        val input: InputStream get() = process.inputStream
+        val output: OutputStream get() = process.outputStream
+
+        fun finish() {
+            val remaining = timeout.getDelay(TimeUnit.NANOSECONDS).coerceAtLeast(0L)
+            if (!process.waitFor(remaining, TimeUnit.NANOSECONDS)) {
+                Log.w("RootGallery", "$operation still running at its deadline")
+                throw IOException()
+            }
+            if (reportExit() != 0) throw IOException()
+        }
+
+        private fun reportExit(): Int {
+            val code = process.exitValue()
+            if (!exitReported) {
+                exitReported = true
+                val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+                if (code != 0) Log.w("RootGallery", "$operation finished in $elapsed ms (exit $code)")
+                else if (elapsed >= 1_000) Log.d("RootGallery", "$operation finished in $elapsed ms")
+            }
+            return code
+        }
+
+        override fun close() {
+            timeout.cancel(false)
+            if (process.isAlive) process.destroyForcibly() else reportExit()
+            runCatching { output.close() }
+            runCatching { input.close() }
+        }
+    }
+}

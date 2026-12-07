@@ -48,6 +48,8 @@ internal fun GallerySettingsContent(
     gallery: GalleryStore,
     glassBackdrop: Backdrop?,
     scope: CoroutineScope,
+    hiddenStorage: Boolean,
+    storageBusy: Boolean,
     onSettingsChange: (GallerySettings) -> Unit,
 ) {
     val context = LocalContext.current
@@ -76,6 +78,7 @@ internal fun GallerySettingsContent(
     val permissionResult: () -> Unit = {
         pendingAction?.let { action ->
             pendingAction = null
+            if (hiddenStorage || storageBusy || gallery.migrating) return@let
             if (hasStoragePermission()) runStorageAction(action)
             else Toast.makeText(context, R.string.gallery_storage_permission_required, Toast.LENGTH_LONG).show()
         }
@@ -83,7 +86,7 @@ internal fun GallerySettingsContent(
     val requestAllFiles = rememberLauncherForActivityResult(StartActivityForResult()) { permissionResult() }
     val requestLegacyStorage = rememberLauncherForActivityResult(RequestMultiplePermissions()) { permissionResult() }
     val requestStorageAction: (GalleryStorageAction) -> Unit = request@{ action ->
-        if (gallery.migrating || pendingAction != null) return@request
+        if (hiddenStorage || storageBusy || gallery.migrating || pendingAction != null) return@request
         val usesStorage = action.isTransfer || action.location == GalleryStorageLocation.Storage ||
             gallery.storageLocation == GalleryStorageLocation.Storage
         if (!usesStorage || hasStoragePermission()) {
@@ -103,7 +106,7 @@ internal fun GallerySettingsContent(
             }.onFailure { permissionResult() }
         }
     }
-    val storageActionsEnabled = !gallery.migrating && pendingAction == null
+    val storageActionsEnabled = !hiddenStorage && !storageBusy && !gallery.migrating && pendingAction == null
 
     SettingGroup {
         SettingRow(
@@ -115,11 +118,17 @@ internal fun GallerySettingsContent(
         )
         SettingCombo(
             R.string.gallery_storage_position,
-            listOf(stringResource(R.string.gallery_storage_app), stringResource(R.string.gallery_storage_shared)),
-            gallery.storageLocation.ordinal, 1, 2, glassBackdrop,
+            if (hiddenStorage) listOf(stringResource(R.string.gallery_hidden_storage_location))
+            else listOf(stringResource(R.string.gallery_storage_app), stringResource(R.string.gallery_storage_shared)),
+            selected = if (!hiddenStorage && gallery.storageLocation == GalleryStorageLocation.Storage) 1 else 0,
+            index = 1, count = 2, glassBackdrop = glassBackdrop,
             icon = MiuixIcons.Symbol.AppData,
             enabled = storageActionsEnabled,
-            summary = stringResource(if (gallery.migrating) R.string.gallery_moving else R.string.gallery_storage_summary),
+            summary = stringResource(when {
+                storageBusy || gallery.migrating -> R.string.gallery_moving
+                hiddenStorage -> R.string.gallery_hidden_storage_summary
+                else -> R.string.gallery_storage_summary
+            }),
         ) { index ->
             requestStorageAction(if (index == GalleryStorageLocation.App.ordinal) GalleryStorageAction.UseApp else GalleryStorageAction.UseStorage)
         }

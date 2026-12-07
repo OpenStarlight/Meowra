@@ -3,16 +3,18 @@ package cn.starlight.meowra.ui.screen
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.view.ViewGroup
-import android.webkit.WebSettings
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -22,12 +24,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,11 +42,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
@@ -51,14 +57,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,31 +85,38 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import cn.starlight.meowra.R
 import cn.starlight.meowra.browser.BrowserDownloadScope
 import cn.starlight.meowra.browser.BrowserHost
 import cn.starlight.meowra.browser.BrowserImage
+import cn.starlight.meowra.browser.BrowserLoadingIndicator
 import cn.starlight.meowra.browser.BrowserPage
+import cn.starlight.meowra.browser.BrowserSession
 import cn.starlight.meowra.browser.BrowserSettings
+import cn.starlight.meowra.browser.BrowserWarmup
 import cn.starlight.meowra.browser.copyBrowserFrame
-import cn.starlight.meowra.browser.resolveBrowserJsonLink
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.ConfigurationReturnType
 import cn.starlight.meowra.ui.GalleryAlbum
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.ImageConfiguration
 import cn.starlight.meowra.ui.LocalMeowraStyle
-import cn.starlight.meowra.ui.widget.LocalActionDialogBackdrop
 import cn.starlight.meowra.ui.widget.ContentSystemBars
+import cn.starlight.meowra.ui.widget.LocalActionDialogBackdrop
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
 import cn.starlight.meowra.ui.widget.contentSafeDrawing
 import cn.starlight.meowra.util.saveImageToAlbum
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -128,67 +141,91 @@ private enum class BrowserHistoryMove(val step: Int) { Previous(-1), Next(1) }
 @Composable
 internal fun ConfigurationTestScreen(url: String, settings: BrowserSettings, onClose: () -> Unit) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val background = LocalMeowraStyle.current.background.copy(alpha = 1f)
-    val page = remember(url, context) {
-        BrowserPage(context, url, background.toArgb(), settings, coverInitialLoad = false, testMode = true)
+    var page by remember(url, context) { mutableStateOf<BrowserPage?>(null) }
+    DisposableEffect(url, context) {
+        val testPage = BrowserPage(context, background.toArgb(), settings, coverInitialLoad = false, testMode = true) {
+            page = null
+            Toast.makeText(context, R.string.browser_renderer_gone, Toast.LENGTH_SHORT).show()
+        }
+        page = testPage
+        testPage.load(url)
+        onDispose { testPage.close() }
     }
     Column(Modifier.fillMaxSize().background(background).windowInsetsPadding(WindowInsets.contentSafeDrawing)) {
         Box(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
             BrowserButton(R.string.browser_close, onClick = onClose)
         }
-        AndroidView(
-            factory = { page.view },
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            onRelease = { page.close() },
-            update = { page.updateBackground(background.toArgb()) },
-        )
+        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+            AndroidView(
+                factory = { BrowserHost(it, lifecycle) },
+                modifier = Modifier.fillMaxSize(),
+                update = { host ->
+                    val current = page
+                    current?.updateBackground(background.toArgb())
+                    host.showPage(current, null, null)
+                    host.setRouteActive(true)
+                },
+            )
+            BrowserLoadingStatus(
+                settings.loadingIndicator, page?.awaitingResponseSince,
+                Modifier.align(AbsoluteAlignment.BottomLeft).absolutePadding(left = 12.dp, bottom = 12.dp),
+            )
+        }
     }
 }
 
 @Composable
 internal fun BrowserScreen(
     url: String,
-    imageLinkKey: String?,
+    session: BrowserSession,
     settings: BrowserSettings,
     gallery: GalleryStore,
+    lifecycle: Lifecycle,
     pickConfiguration: () -> ImageConfiguration?,
+    highQualitySave: Boolean,
     showBackground: Boolean = false,
-    active: Boolean = true,
+    isRouteActive: () -> Boolean,
     onCreateAlbum: ((GalleryAlbum) -> Unit) -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val style = LocalMeowraStyle.current
     val webBackground = style.background.copy(alpha = 1f)
-    val currentBackground by rememberUpdatedState(webBackground)
-    val pages = remember(url, imageLinkKey, context) {
-        mutableStateListOf<BrowserPage>().apply {
-            if (imageLinkKey == null) add(BrowserPage(context, url, webBackground.toArgb(), settings))
+    val currentBackground by rememberUpdatedState(webBackground.toArgb())
+    val currentSettings by rememberUpdatedState(settings)
+    val active = isRouteActive()
+    val pages = session.pages
+    val movingHistoryState = remember(session) { mutableStateOf(false) }
+    val pendingHistory = remember(session) { ArrayDeque<BrowserHistoryMove>() }
+    LaunchedEffect(session.rendererLost, active) {
+        if (session.rendererLost && active) {
+            Toast.makeText(context, R.string.browser_renderer_gone, Toast.LENGTH_SHORT).show()
+            session.rendererLost = false
         }
     }
-    val indexState = remember(pages) { mutableIntStateOf(0) }
-    var index by indexState
-    var pendingJson by remember(url, imageLinkKey, context) { mutableStateOf(imageLinkKey?.let { url to it }) }
+    val pendingJson = session.pendingJson
+    val webViewReady = pendingJson != null && BrowserWarmup.isReady
+    LaunchedEffect(pendingJson, active, webViewReady) {
+        if (active && webViewReady) {
+            withFrameNanos {}
+            if (isRouteActive() && session.pendingJson === pendingJson) {
+                session.prepareFirstPage(context, currentBackground, currentSettings)
+            }
+        }
+    }
     LaunchedEffect(pendingJson, active) {
-        if (!active) return@LaunchedEffect
-        val (endpoint, key) = pendingJson ?: return@LaunchedEffect
-        val address = resolveBrowserJsonLink(
-            endpoint, key, settings.userAgent.header ?: WebSettings.getDefaultUserAgent(context), settings.disableCache,
-        )
-        if (pendingJson != (endpoint to key)) return@LaunchedEffect
+        if (!active || pendingJson == null) return@LaunchedEffect
+        if (!isRouteActive() || session.pendingJson !== pendingJson) return@LaunchedEffect
+        val address = pendingJson.result.await()
+        if (!isRouteActive() || session.pendingJson !== pendingJson) return@LaunchedEffect
+        session.finishJson(pendingJson, context, address, currentBackground, currentSettings)
         if (address == null) {
             Toast.makeText(context, R.string.browser_json_link_failed, Toast.LENGTH_SHORT).show()
-        } else {
-            val first = pages.isEmpty()
-            val next = if (first) 0 else index + 1
-            pages.add(next, BrowserPage(context, address, currentBackground.toArgb(), settings, coverInitialLoad = first))
-            index = next
         }
-        pendingJson = null
     }
     val scope = rememberCoroutineScope()
-    val movingHistoryState = remember(pages) { mutableStateOf(false) }
-    val pendingHistory = remember(pages) { ArrayDeque<BrowserHistoryMove>() }
     var pendingSave by remember(pages) { mutableStateOf<BrowserImage?>(null) }
     var galleryImage by remember(pages) { mutableStateOf<BrowserImage?>(null) }
     var selectedGalleryAlbumId by remember(pages) { mutableStateOf<String?>(null) }
@@ -239,23 +276,25 @@ internal fun BrowserScreen(
         }
     }
     val moveHistory: (BrowserHistoryMove) -> Boolean = moveHistory@{ move ->
-        val current = indexState.intValue
+        if (!isRouteActive()) return@moveHistory false
+        val current = session.index
         val view = pages.getOrNull(current)?.view ?: return@moveHistory false
         val host = view.parent as? BrowserHost ?: return@moveHistory false
+        if (host.activePage !== view) return@moveHistory false
         if (!movingHistoryState.value) {
             val canMove = view.canGoBackOrForward(move.step) || current + move.step in pages.indices
             if (!canMove) return@moveHistory false
         }
-        pendingJson = null
+        session.cancelJson()
         pendingHistory.addLast(move)
         if (movingHistoryState.value) return@moveHistory true
         movingHistoryState.value = true
-        scope.launch {
+        session.historyJob = scope.launch {
             try {
                 while (pendingHistory.isNotEmpty()) {
                     val request = pendingHistory.removeFirst()
                     val step = request.step
-                    val current = indexState.intValue
+                    val current = session.index
                     val page = pages[current]
                     val next = if (!host.hasCommittedPreview(step) && page.view.canGoBackOrForward(step)) current
                     else current + step
@@ -287,12 +326,12 @@ internal fun BrowserScreen(
                         }
                         completed = true
                     } finally {
-                        val selectedIndex = if (completed) next else current
-                        if (host.isAttachedToWindow) {
-                            host.showPage(pages[selectedIndex], pages.getOrNull(selectedIndex - 1), pages.getOrNull(selectedIndex + 1))
-                            if (selectedIndex != current) indexState.intValue = selectedIndex
-                        }
                         cover?.let(host::removeView)
+                        if (isActive && host.isAttachedToWindow) {
+                            val selectedIndex = if (completed) next else current
+                            host.showPage(pages[selectedIndex], pages.getOrNull(selectedIndex - 1), pages.getOrNull(selectedIndex + 1))
+                            session.index = selectedIndex
+                        }
                     }
                 }
             } finally {
@@ -303,32 +342,24 @@ internal fun BrowserScreen(
         true
     }
     val refresh: () -> Unit = {
-        if (!movingHistoryState.value && pendingJson == null) {
+        if (isRouteActive() && !movingHistoryState.value && session.pendingJson == null) {
             pickConfiguration()?.let { configuration ->
-                if (configuration.returnType == ConfigurationReturnType.Json) {
-                    pendingJson = configuration.url to configuration.imageLinkKey
-                } else {
-                    val first = pages.isEmpty()
-                    val next = if (first) 0 else index + 1
-                    pages.add(next, BrowserPage(context, configuration.url, webBackground.toArgb(), settings, coverInitialLoad = first))
-                    index = next
-                }
+                session.load(
+                    context, configuration.url, configuration.imageLinkKey.takeIf { configuration.returnType == ConfigurationReturnType.Json },
+                    webBackground.toArgb(), settings,
+                )
             }
         }
     }
-    val close: () -> Unit = {
-        pendingJson = null
-        onClose()
-    }
     BackHandler(enabled = active) {
-        if (!movingHistoryState.value && indexState.intValue == 0 && pages.firstOrNull()?.view?.canGoBack() != true) close()
+        if (!movingHistoryState.value && session.index == 0 && pages.firstOrNull()?.view?.canGoBack() != true) onClose()
         else moveHistory(BrowserHistoryMove.Previous)
     }
-    DisposableEffect(pages) {
+    DisposableEffect(session) {
         onDispose {
+            session.historyJob?.cancel()
             pendingSave?.file?.delete()
             galleryImage?.file?.delete()
-            pages.forEach { it.close() }
         }
     }
     galleryImage?.takeIf { active }?.let { image ->
@@ -354,9 +385,11 @@ internal fun BrowserScreen(
         )
     }
 
-    val page = pages.getOrNull(index)
-    val pagePosition = page?.let { pages.take(index).sumOf { it.historySize } + page.historyIndex + 1 } ?: 0
+    val page = pages.getOrNull(session.index)
+    val precedingPageCount = pages.take(session.index).sumOf { it.historySize }
+    val pagePosition = page?.let { precedingPageCount + it.historyIndex + 1 } ?: 0
     val pageCount = pages.sumOf { it.historySize }
+    val awaitingJson = pendingJson != null
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val saveMenuBackdrop = if (glass && showBackground) LocalActionDialogBackdrop.current else null
     var saveAnchor by remember { mutableStateOf(Rect.Zero) }
@@ -365,11 +398,13 @@ internal fun BrowserScreen(
     val choose: (Int) -> Unit = choose@{ action ->
         saveMenuVisible = false
         if (movingHistoryState.value || capturingImage || pendingSave != null || galleryImage != null) return@choose
-        val selected = pages.getOrNull(indexState.intValue) ?: return@choose
+        val selected = pages.getOrNull(session.index) ?: return@choose
         capturingImage = true
         scope.launch {
             try {
-                val image = selected.captureImage { !movingHistoryState.value && pages[indexState.intValue] === selected }
+                val image = selected.captureImage(highQualitySave) {
+                    !movingHistoryState.value && pages.getOrNull(session.index) === selected
+                }
                 when {
                     image == null -> Toast.makeText(context, R.string.browser_image_save_failed, Toast.LENGTH_SHORT).show()
                     action == 1 -> {
@@ -408,13 +443,17 @@ internal fun BrowserScreen(
                     ) {
                         BrowserButton(
                             if (settings.swapButtons) R.string.browser_refresh else R.string.browser_close,
-                            onClick = if (settings.swapButtons) refresh else close,
+                            onClick = if (settings.swapButtons) refresh else onClose,
                         )
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             val pageControls: @Composable () -> Unit = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     BrowserButton(R.string.browser_previous_page, enabled = pagePosition > 1, grouped = true) { moveHistory(BrowserHistoryMove.Previous) }
-                                    val position = stringResource(R.string.browser_page_count, pagePosition, pageCount)
+                                    val position = stringResource(
+                                        R.string.browser_page_count,
+                                        if (awaitingJson) precedingPageCount + (page?.historySize ?: 0) + 1 else pagePosition,
+                                        if (awaitingJson) pageCount + 1 else pageCount,
+                                    )
                                     if (style.appearance == Appearance.Material) {
                                         Text(
                                             position, Modifier.padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -445,51 +484,58 @@ internal fun BrowserScreen(
                         }
                         BrowserButton(
                             if (settings.swapButtons) R.string.browser_close else R.string.browser_refresh,
-                            onClick = if (settings.swapButtons) close else refresh,
+                            onClick = if (settings.swapButtons) onClose else refresh,
                         )
                     }
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(webBackground)) {
                 AndroidView(
-                    factory = { BrowserHost(it) },
+                    factory = { BrowserHost(it, lifecycle) },
                     modifier = Modifier.fillMaxSize(),
+                    onRelease = { it.showPage(null, null, null) },
                     update = { host ->
-                        val canSwipe = { active && !movingHistoryState.value && !saveMenuVisible && galleryImage == null }
+                        host.setRouteActive(active)
+                        val canSwipe = { isRouteActive() && !movingHistoryState.value && !saveMenuVisible && galleryImage == null }
                         host.onSwipe = { direction ->
                             canSwipe() && moveHistory(if (direction < 0) BrowserHistoryMove.Previous else BrowserHistoryMove.Next)
                         }
                         host.onSwipePreview = { direction, travel ->
                             if (!canSwipe()) false
                             else {
-                                val current = indexState.intValue
+                                val current = session.index
                                 val destination = pages.getOrNull(current + direction)
-                                destination != null && (host.isPreviewing(destination.view) ||
-                                    (!pages[current].view.canGoBackOrForward(direction) &&
-                                        destination.canPreviewHistoryBoundary(atEnd = direction < 0))) &&
+                                val outgoing = pages.getOrNull(current)
+                                destination != null && outgoing != null && host.activePage === outgoing.view &&
+                                    (host.isPreviewing(destination.view) ||
+                                        (!outgoing.view.canGoBackOrForward(direction) &&
+                                            destination.canPreviewHistoryBoundary(atEnd = direction < 0))) &&
                                     host.previewSwipe(destination.view, direction, travel)
                             }
                         }
                         host.onContentTap = {
-                            if (active && !movingHistoryState.value && !saveMenuVisible && galleryImage == null) {
+                            if (canSwipe()) {
                                 chromeVisible = !chromeVisible
                                 true
                             } else false
                         }
                         if (!movingHistoryState.value) {
-                            val current = indexState.intValue
+                            val current = session.index
                             val background = webBackground.toArgb()
                             val previous = pages.getOrNull(current - 1)?.also { it.updateBackground(background) }
                             val next = pages.getOrNull(current + 1)?.also { it.updateBackground(background) }
-                            pages.getOrNull(current)?.let {
-                                it.updateBackground(background)
-                                host.showPage(it, previous, next)
-                            }
+                            val selected = pages.getOrNull(current)?.also { it.updateBackground(background) }
+                            host.showPage(selected, previous, next)
                         }
                     },
                 )
             }
             Box(Modifier.fillMaxWidth().height(64.dp).clipToBounds()) {
+                BrowserLoadingStatus(
+                    settings.loadingIndicator,
+                    if (active) pendingJson?.startedAt ?: page?.awaitingResponseSince else null,
+                    Modifier.align(AbsoluteAlignment.CenterLeft).absolutePadding(left = 20.dp),
+                )
                 androidx.compose.animation.AnimatedVisibility(
                     visible = chromeVisible,
                     modifier = chromeSemantics,
@@ -498,7 +544,7 @@ internal fun BrowserScreen(
                 ) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.Absolute.Right,
                     ) {
                         Box(
                             if (glass) Modifier.onGloballyPositioned { saveAnchor = it.boundsInWindow() }
@@ -550,6 +596,36 @@ internal fun BrowserScreen(
                     GlassPopupItem(stringResource(label), onClick = { choose(index) })
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun BrowserLoadingStatus(mode: BrowserLoadingIndicator, awaitingSince: Long?, modifier: Modifier) {
+    val visible = when {
+        awaitingSince == null || mode == BrowserLoadingIndicator.Off -> false
+        mode == BrowserLoadingIndicator.Always -> true
+        else -> {
+            val showAt = awaitingSince + 2_000L
+            var timedOut by remember(showAt) { mutableStateOf(SystemClock.elapsedRealtime() >= showAt) }
+            if (!timedOut) {
+                LaunchedEffect(showAt) {
+                    delay((showAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                    timedOut = true
+                }
+            }
+            timedOut
+        }
+    }
+    val visibility = remember { MutableTransitionState(false) }
+    visibility.targetState = visible
+    AnimatedVisibility(visibility, modifier, enter = fadeIn(tween(160)), exit = fadeOut(tween(150))) {
+        val style = LocalMeowraStyle.current
+        if (style.appearance == Appearance.Material) {
+            LoadingIndicator(Modifier.size(34.dp))
+        } else {
+            InfiniteProgressIndicator(Modifier.progressSemantics(), color = style.primary, size = 22.dp)
         }
     }
 }

@@ -100,6 +100,10 @@
     <string name="gallery_image_unmark_sensitive">不设为敏感内容</string>
     <string name="gallery_image_sensitive">敏感内容</string>
     <string name="gallery_image_save_to_album">保存</string>
+    <string name="gallery_image_move_to_album">移至其他相册</string>
+    <string name="gallery_image_move">移动</string>
+    <string name="gallery_image_moved">已移至「%1$s」</string>
+    <string name="gallery_no_other_albums">没有其他相册</string>
     <string name="gallery_image_delete">删除</string>
     <string name="gallery_image_delete_message">删除「%1$s」？</string>
     <string name="gallery_image_action_failed">操作失败！</string>
@@ -118,6 +122,7 @@
     </plurals>
     <string name="browser_image_save_failed">图片保存失败！</string>
     <string name="browser_json_link_failed">未能从 JSON 响应中找到图片链接！</string>
+    <string name="browser_renderer_gone">浏览器无法继续显示此页面</string>
     <string name="settings">设置</string>
     <string name="browser_settings">浏览器设置</string>
     <string name="browser_settings_summary">自定义浏览器的功能配置</string>
@@ -126,6 +131,11 @@
     <string name="browser_settings_disable_cache">禁用缓存</string>
     <string name="browser_settings_disable_cache_summary">刷新页面时绕过浏览器缓存</string>
     <string name="browser_settings_user_agent">UA 标识</string>
+    <string name="browser_settings_loading_indicator">加载指示器</string>
+    <string name="browser_loading_indicator_off">关</string>
+    <string name="browser_loading_indicator_timeout">超时</string>
+    <string name="browser_loading_indicator_always">始终</string>
+    <string name="browser_loading_indicator_timeout_summary">等待网页响应 2 秒后显示</string>
     <string name="browser_user_agent_system">系统默认</string>
     <string name="browser_user_agent_desktop">桌面版</string>
 
@@ -135,6 +145,15 @@
     <string name="settings_about_summary">应用和开发者的信息</string>
     <string name="gallery_settings">图库设置</string>
     <string name="gallery_settings_summary">自定义浏览器的功能配置</string>
+    <string name="extension_settings">拓展</string>
+    <string name="extension_settings_summary">一些新奇有趣但不稳定的功能</string>
+    <string name="extension_high_quality_save">高清保存</string>
+    <string name="extension_high_quality_save_summary">当链接支持时尝试下载更高清的原图</string>
+    <string name="extension_pixiv_referer_fix">Pixiv Referer 修复</string>
+    <string name="extension_pixiv_referer_fix_summary">访问 Pixiv 官方图床时修改 Referer</string>
+    <string name="gallery_hidden_storage">图库隐蔽存储</string>
+    <string name="gallery_hidden_storage_location">隐蔽存储</string>
+    <string name="gallery_hidden_storage_summary">将图库保存在一个需要 Root 权限才能访问的地方</string>
     <string name="gallery_settings_mask_sensitive">敏感内容遮罩</string>
     <string name="gallery_settings_mask_sensitive_summary">模糊敏感相册封面和敏感图片缩略图</string>
     <string name="gallery_storage_position">存储位置</string>
@@ -144,6 +163,7 @@
     <string name="gallery_storage_permission_required">请授权存储访问以使用共享存储</string>
     <string name="gallery_moving">正在迁移图库…</string>
     <string name="gallery_move_failed">图库迁移失败！仍使用原保存位置</string>
+    <string name="gallery_move_cleanup_pending">图库已切换保存位置，旧文件尚未清理</string>
     <string name="gallery_transfer_to_storage">转移到共享存储</string>
     <string name="gallery_transfer_to_app">转移到应用内部</string>
     <string name="gallery_transfer_from_app_summary">从应用内部转移相册，跳过同名相册</string>

@@ -15,11 +15,14 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.system.Os
 import android.util.Base64
+import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.core.graphics.createBitmap
+import cn.starlight.meowra.util.RootGalleryFiles
 import cn.starlight.meowra.util.decodeImageBitmap
+import cn.starlight.meowra.util.openGalleryFile
 import cn.starlight.meowra.util.saveImageToDocument as copyImageToDocument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -35,9 +38,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.security.DigestInputStream
 import java.security.MessageDigest
@@ -85,9 +88,11 @@ internal data class GalleryImage(
     val sensitive: Boolean = false,
 )
 
-internal enum class GalleryStorageLocation { App, Storage }
+internal enum class GalleryStorageLocation { App, Storage, Hidden }
 
-internal data class GalleryTransferResult(val transferred: Int, val skipped: Int)
+internal data class GalleryTransferResult(val transferred: Int, val skipped: Int, val cleanupPending: Boolean = false)
+
+internal enum class HiddenGalleryMoveResult { Completed, CleanupPending, Failed }
 
 internal class GalleryStore(context: Context) {
     private val application = context.applicationContext
@@ -112,16 +117,59 @@ internal class GalleryStore(context: Context) {
     private val index get() = galleryChild(directory, "albums.json")
 
     init {
-        if (!loaded) scope.launch { access(Unit, readOnly = true) {} }
+        if (!loaded && storageLocation != GalleryStorageLocation.Hidden) scope.launch { access(Unit, readOnly = true) {} }
+    }
+
+    suspend fun initializeRoot(available: Boolean) = withContext(NonCancellable + Dispatchers.IO) {
+        mutex.withLock<Unit> {
+            if (storage.rootAvailable == null) {
+                storage.rootAvailable = available
+                if (!available && storageLocation == GalleryStorageLocation.Hidden) {
+                    preferences.edit().putString("gallery_storage_location", GalleryStorageLocation.App.name)
+                        .remove("gallery_location_before_hidden")
+                        .remove("gallery_committed_migration").commit()
+                    Snapshot.withMutableSnapshot {
+                        storage.location.value = GalleryStorageLocation.App
+                        state.value = null
+                    }
+                } else if (available && storageLocation == GalleryStorageLocation.Hidden && !migrationJournal.exists()) {
+                    runCatching { RootGalleryFiles.prepare() }
+                }
+            }
+        }
+        access(Unit, readOnly = true) {}
+    }
+
+    suspend fun setHiddenStorage(enabled: Boolean): HiddenGalleryMoveResult = moveWithStatus(HiddenGalleryMoveResult.Failed) {
+        if (storage.rootAvailable != true) return@moveWithStatus HiddenGalleryMoveResult.Failed
+        val from = storageLocation
+        if ((from == GalleryStorageLocation.Hidden) != enabled) {
+            val target = if (enabled) {
+                RootGalleryFiles.prepare()
+                GalleryStorageLocation.Hidden
+            } else {
+                val previous = GalleryStorageLocation.entries.firstOrNull {
+                    it != GalleryStorageLocation.Hidden && it.name == preferences.getString("gallery_location_before_hidden", null)
+                } ?: GalleryStorageLocation.App
+                if (runCatching { checkStorageAccess(previous) }.isSuccess) previous else GalleryStorageLocation.App
+            }
+            if (moveAlbums(from, target, switchLocation = true).cleanupPending) {
+                return@moveWithStatus HiddenGalleryMoveResult.CleanupPending
+            }
+        }
+        HiddenGalleryMoveResult.Completed
     }
 
     suspend fun migrateTo(location: GalleryStorageLocation): Boolean = moveWithStatus(false) {
-        if (storageLocation != location) moveAlbums(storageLocation, switchLocation = true)
+        if (storageLocation == GalleryStorageLocation.Hidden || location == GalleryStorageLocation.Hidden) return@moveWithStatus false
+        if (storageLocation != location) moveAlbums(storageLocation, location, switchLocation = true)
         true
     }
 
     suspend fun transfer(from: GalleryStorageLocation): GalleryTransferResult? = moveWithStatus(null) {
-        moveAlbums(from, switchLocation = false)
+        if (storageLocation == GalleryStorageLocation.Hidden || from == GalleryStorageLocation.Hidden) return@moveWithStatus null
+        val target = if (from == GalleryStorageLocation.App) GalleryStorageLocation.Storage else GalleryStorageLocation.App
+        moveAlbums(from, target, switchLocation = false)
     }
 
     private suspend fun <T> moveWithStatus(fallback: T, operation: () -> T): T {
@@ -129,10 +177,17 @@ internal class GalleryStore(context: Context) {
             if (migrating) return fallback
             storage.migrating.value = true
         }
+        val startedAt = System.nanoTime()
         return try {
-            withContext(NonCancellable) { access(fallback) { operation() } }
+            withContext(NonCancellable) {
+                access(fallback, retryMigration = true) {
+                    Log.d("GalleryMigration", "Storage ready after ${(System.nanoTime() - startedAt) / 1_000_000} ms")
+                    operation()
+                }
+            }
         } finally {
             storage.migrating.value = false
+            Log.d("GalleryMigration", "Migration request finished in ${(System.nanoTime() - startedAt) / 1_000_000} ms")
         }
     }
 
@@ -193,7 +248,7 @@ internal class GalleryStore(context: Context) {
             val cover = GalleryImage(id, "${album.name}.png", "image/png", file, false, System.currentTimeMillis())
             updateAlbum(albumId) { it.copy(coverImageId = imageId, customCover = cover) }
         } catch (exception: Exception) {
-            file.delete()
+            runCatching { deleteFile(file) }
             throw exception
         } finally {
             bitmap.recycle()
@@ -229,7 +284,9 @@ internal class GalleryStore(context: Context) {
             try {
                 try {
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeFile(source.file.path, bounds)
+                    if (RootGalleryFiles.contains(source.file)) {
+                        openGalleryFile(source.file).use { BitmapFactory.decodeStream(it, null, bounds) }
+                    } else BitmapFactory.decodeFile(source.file.path, bounds)
                     val runtime = Runtime.getRuntime()
                     val availableBytes = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
                     // 给解码、裁剪输出和编码过程预留内存
@@ -266,7 +323,7 @@ internal class GalleryStore(context: Context) {
                     saved = true
                 }
             } finally {
-                if (!saved) file.delete()
+                if (!saved) runCatching { deleteFile(file) }
             }
         }
     }
@@ -316,17 +373,37 @@ internal class GalleryStore(context: Context) {
     suspend fun deleteImages(albumId: String, imageIds: Set<String>): Boolean = access(false) {
         val album = state.value.orEmpty().firstOrNull { it.id == albumId } ?: return@access false
         val images = album.images.filter { it.id in imageIds }
-        val deleteCover = album.coverImageId?.let { it in imageIds } == true
-        if (images.isEmpty() || !updateAlbum(albumId) { album ->
-                album.copy(
-                    imagesInStorageOrder = album.imagesInStorageOrder.filterNot { it.id in imageIds },
-                    coverImageId = album.coverImageId.takeUnless { deleteCover },
-                    customCover = album.customCover.takeUnless { deleteCover },
-                    imageOrder = album.imageOrder.filterNot { it in imageIds },
-                )
-            }) return@access false
+        if (images.isEmpty()) return@access false
+        val remaining = album.withoutImages(imageIds)
+        if (!updateAlbum(albumId) { remaining }) return@access false
         images.forEach { deleteImageFile(it.file) }
-        if (deleteCover) album.customCover?.let { deleteImageFile(it.file) }
+        if (remaining.customCover == null) album.customCover?.let { deleteImageFile(it.file) }
+        true
+    }
+
+    suspend fun moveImage(sourceAlbumId: String, imageId: String, targetAlbumId: String): Boolean = access(false) {
+        if (sourceAlbumId == targetAlbumId) return@access false
+        val current = state.value.orEmpty()
+        val source = current.find { it.id == sourceAlbumId } ?: return@access false
+        val target = current.find { it.id == targetAlbumId } ?: return@access false
+        val image = source.imagesInStorageOrder.find { it.id == imageId } ?: return@access false
+        if (target.imagesInStorageOrder.any { it.id == imageId }) return@access false
+        val file = galleryChild(imageDirectory, image.file.name)
+        if (file != image.file || !isRegularFile(file)) return@access false
+
+        val remaining = source.withoutImages(setOf(imageId)).shuffleAfterCountChange(source.imagesInStorageOrder.size)
+        val receiving = target.copy(imagesInStorageOrder = listOf(image) + target.imagesInStorageOrder)
+            .shuffleAfterCountChange(target.imagesInStorageOrder.size)
+        commit(current.map { album ->
+            when (album.id) {
+                sourceAlbumId -> remaining
+                targetAlbumId -> receiving
+                else -> album
+            }
+        })
+        if (remaining.customCover == null) {
+            source.customCover?.file?.takeUnless { it == image.file }?.let { deleteImageFile(it) }
+        }
         true
     }
 
@@ -368,7 +445,7 @@ internal class GalleryStore(context: Context) {
                         caller.ensureActive()
                         val name = uniqueExportName(image.name.substringBeforeLast('.'), image.file.extension, "image", entries)
                         archive.putNextEntry(ZipEntry(name).apply { time = image.savedAtMillis })
-                        image.file.inputStream().use { input ->
+                        openGalleryFile(image.file).use { input ->
                             while (true) {
                                 caller.ensureActive()
                                 val count = input.read(buffer)
@@ -400,17 +477,20 @@ internal class GalleryStore(context: Context) {
         return candidate
     }
 
-    private suspend fun <T> access(fallback: T, readOnly: Boolean = false, operation: suspend () -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> access(
+        fallback: T, readOnly: Boolean = false, retryMigration: Boolean = false, operation: suspend () -> T,
+    ): T = withContext(Dispatchers.IO) {
         mutex.withLock {
             try {
-                val canWrite = recoverMigration()
+                val canWrite = recoverMigration(retry = retryMigration, deferCleanup = readOnly && state.value == null)
                 checkStorageAccess(storageLocation)
                 if (storageLocation == GalleryStorageLocation.Storage) runCatching { ensureNoMedia(directory) }
                 if (state.value == null) state.value = readIndex()
                 if (canWrite || readOnly) operation() else fallback
             } catch (exception: CancellationException) {
                 throw exception
-            } catch (_: Exception) {
+            } catch (exception: Exception) {
+                if (retryMigration) Log.w("GalleryMigration", "Migration failed: ${exception.javaClass.simpleName}")
                 fallback
             }
         }
@@ -420,6 +500,7 @@ internal class GalleryStore(context: Context) {
     private fun directory(location: GalleryStorageLocation): File = when (location) {
         GalleryStorageLocation.App -> galleryChild(application.filesDir.canonicalFile, privateDirectory.name)
         GalleryStorageLocation.Storage -> galleryChild(Environment.getExternalStorageDirectory().canonicalFile, "Meowra")
+        GalleryStorageLocation.Hidden -> RootGalleryFiles.directory
     }
 
     private fun ensureNoMedia(directory: File) {
@@ -429,18 +510,24 @@ internal class GalleryStore(context: Context) {
 
     private fun galleryChild(parent: File, name: String): File {
         val file = File(parent, name)
-        if (file.name != name || Files.isSymbolicLink(file.toPath()) || file.canonicalFile != file.absoluteFile) throw IOException()
+        if (file.name != name || name.isEmpty() || name == "." || name == ".." || '\\' in name) throw IOException()
+        if (!RootGalleryFiles.contains(file) && (Files.isSymbolicLink(file.toPath()) || file.canonicalFile != file.absoluteFile)) throw IOException()
         return file
     }
+
+    private fun isRegularFile(file: File): Boolean = if (RootGalleryFiles.contains(file)) RootGalleryFiles.isFile(file) else file.isFile
+
+    private fun deleteFile(file: File): Boolean = if (RootGalleryFiles.contains(file)) RootGalleryFiles.delete(file) else file.delete()
 
     private fun deleteImageFile(file: File) {
         runCatching {
             val images = imageDirectory
-            if (file.parentFile == images) galleryChild(images, file.name).delete()
+            if (file.parentFile == images) deleteFile(galleryChild(images, file.name))
         }
     }
 
     private fun checkStorageAccess(location: GalleryStorageLocation) {
+        if (location == GalleryStorageLocation.Hidden && storage.rootAvailable != true) throw IOException()
         if (location != GalleryStorageLocation.Storage) return
         val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
         else application.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
@@ -448,20 +535,28 @@ internal class GalleryStore(context: Context) {
         if (!allowed || Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED) throw IOException()
     }
 
-    private fun moveAlbums(from: GalleryStorageLocation, switchLocation: Boolean): GalleryTransferResult {
-        val targetLocation = if (from == GalleryStorageLocation.App) GalleryStorageLocation.Storage else GalleryStorageLocation.App
+    private fun moveAlbums(from: GalleryStorageLocation, targetLocation: GalleryStorageLocation, switchLocation: Boolean): GalleryTransferResult {
+        var phaseStartedAt = System.nanoTime()
+        fun logPhase(phase: String) {
+            val now = System.nanoTime()
+            Log.d("GalleryMigration", "$from -> $targetLocation: $phase in ${(now - phaseStartedAt) / 1_000_000} ms")
+            phaseStartedAt = now
+        }
         checkStorageAccess(from)
         checkStorageAccess(targetLocation)
         if (migrationJournal.exists()) throw IOException()
         val sourceDirectory = directory(from)
         if (from == GalleryStorageLocation.Storage && sourceDirectory.isDirectory) runCatching { ensureNoMedia(sourceDirectory) }
         val sourceIndex = galleryChild(sourceDirectory, "albums.json")
-        val sourceIndexHash = indexChecksum(sourceIndex)
-        val source = readIndex(sourceDirectory, validateFiles = true)
+        val sourceContent = readIndexContent(sourceIndex)
+        val sourceIndexHash = sourceContent?.let(::checksum).orEmpty()
+        val source = readIndex(sourceDirectory, validateFiles = true, checkHiddenFiles = !switchLocation, bytes = sourceContent)
         val destination = directory(targetLocation)
         val targetIndex = galleryChild(destination, "albums.json")
-        val previousIndexHash = indexChecksum(targetIndex)
-        val existing = readIndex(destination, validateFiles = true)
+        val targetContent = readIndexContent(targetIndex)
+        val previousIndexHash = targetContent?.let(::checksum).orEmpty()
+        val existing = readIndex(destination, validateFiles = true, bytes = targetContent)
+        logPhase("indexes read and checked")
         val (moving, staying) = if (switchLocation) source to emptyList() else {
             val names = existing.map { it.name }.toMutableList()
             source.partition { album ->
@@ -492,7 +587,6 @@ internal class GalleryStore(context: Context) {
             val images = album.imagesInStorageOrder + listOfNotNull(album.customCover)
             for (image in images) {
                 if (image.file in replacements) continue
-                if (!image.file.isFile) throw IOException()
                 var fileName = image.file.name
                 while (!fileNames.add(fileName)) fileName = "${UUID.randomUUID()}.${image.file.extension}"
                 replacements[image.file] = galleryChild(imageTarget, fileName)
@@ -504,19 +598,25 @@ internal class GalleryStore(context: Context) {
                 customCover = album.customCover?.let { it.copy(file = replacements.getValue(it.file)) },
             )
         }
+        val sourceHashes = fileChecksums(replacements.keys)
+        val targetHashes = fileChecksums(replacements.values)
+        logPhase("checked files for ${replacements.size} planned copies")
         val newFiles = mutableSetOf<String>()
         val sourceImages = JSONObject()
         val targetImages = JSONObject()
         for ((original, target) in replacements) {
-            val hash = checksum(original)
+            val hash = sourceHashes[original] ?: throw IOException()
             sourceImages.put(original.name, hash)
             targetImages.put(target.name, hash)
-            if (!target.exists()) newFiles.add(target.name)
-            else if (!target.isFile || original.length() != target.length() || hash != checksum(target)) throw IOException()
+            val targetHash = targetHashes[target]
+            if (targetHash == null) newFiles.add(target.name)
+            else if (hash != targetHash) throw IOException()
         }
         val content = encodeIndex(albums)
         val retainedFiles = staying.flatMap { it.imagesInStorageOrder + listOfNotNull(it.customCover) }.mapTo(mutableSetOf()) { it.file }
-        val pending = JSONObject().put("from", from.name)
+        val pending = JSONObject().put("id", UUID.randomUUID().toString())
+            .put("from", from.name)
+            .put("target", targetLocation.name)
             .put("switchLocation", switchLocation)
             .put("sourceIndexHash", sourceIndexHash)
             .put("sourceImages", sourceImages)
@@ -529,80 +629,144 @@ internal class GalleryStore(context: Context) {
         if (targetLocation == GalleryStorageLocation.Storage) ensureNoMedia(destination)
         // 先记录预计写入的文件，再发布目标索引，进程退出后可据此恢复迁移
         writeAtomically(migrationJournal) { it.write(pending.toString().encodeToByteArray()) }
+        logPhase("journal prepared for ${replacements.size} files (${newFiles.size} new)")
         try {
-            for ((original, target) in replacements) {
-                val expected = sourceImages.getString(original.name)
-                if (target.exists()) {
-                    if (!target.isFile || checksum(target) != expected) throw IOException()
-                    continue
+            var copiedBytes = 0L
+            if (targetLocation == GalleryStorageLocation.Hidden) {
+                if (targetHashes.isNotEmpty() && RootGalleryFiles.checksums(targetHashes.keys) != targetHashes) throw IOException()
+                val copies = replacements.filterValues { it.name in newFiles }.mapValues { (original, target) ->
+                    target to sourceHashes.getValue(original)
                 }
-                if (target.name !in newFiles) throw IOException()
-                writeAtomically(target) { output ->
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    DigestInputStream(original.inputStream(), digest).use { it.copyTo(output) }
-                    if (encodeHash(digest.digest()) != expected) throw IOException()
-                }
-            }
-            if (indexChecksum(sourceIndex) != sourceIndexHash || indexChecksum(targetIndex) != previousIndexHash) throw IOException()
-            writeAtomically(targetIndex) { it.write(content) }
-        } catch (exception: Exception) {
-            recoverMigration()
-            throw exception
-        }
-        finishMove(from, targetLocation, albums, pending)
-        return result
-    }
-
-    private fun recoverMigration(): Boolean {
-        return try {
-            if (!migrationJournal.exists()) return true
-            val pending = JSONObject(migrationJournal.readText())
-            val from = GalleryStorageLocation.valueOf(pending.getString("from"))
-            val switchLocation = pending.getBoolean("switchLocation")
-            if ((switchLocation && storageLocation != from) || pending.optBoolean("sourceCommitted")) {
-                clearMigratedSource(from, pending)
-                return true
-            }
-            val target = if (from == GalleryStorageLocation.App) GalleryStorageLocation.Storage else GalleryStorageLocation.App
-            checkStorageAccess(target)
-            val destination = directory(target)
-            val targetIndex = galleryChild(destination, "albums.json")
-            val imageTarget = galleryChild(destination, "images")
-            val targetImages = pending.getJSONObject("targetImages")
-            val hash = indexChecksum(targetIndex)
-            if (hash == pending.getString("indexHash")) {
-                for (name in targetImages.keys()) {
-                    val image = galleryChild(imageTarget, name)
-                    if (!image.isFile || checksum(image) != targetImages.getString(name)) return false
-                }
-                finishMove(from, target, readIndex(destination, validateFiles = true), pending)
-                true
+                copiedBytes = RootGalleryFiles.copyFrom(copies)
             } else {
-                val sourceIndex = galleryChild(directory(from), "albums.json")
-                if (indexChecksum(sourceIndex) != pending.getString("sourceIndexHash")) return false
-                if (hash == pending.getString("previousIndexHash")) {
-                    val newFiles = pending.getJSONArray("newFiles")
-                    repeat(newFiles.length()) {
-                        val name = newFiles.getString(it)
-                        val image = galleryChild(imageTarget, name)
-                        if (image.isFile && checksum(image) == targetImages.getString(name) && !image.delete()) throw IOException()
+                fun needsCopy(original: File): Boolean {
+                    val target = replacements.getValue(original)
+                    if (target.exists()) {
+                        if (!target.isFile || checksum(target) != sourceHashes.getValue(original)) throw IOException()
+                        return false
+                    }
+                    if (target.name !in newFiles) throw IOException()
+                    return true
+                }
+                fun copy(original: File, input: InputStream) {
+                    val target = replacements.getValue(original)
+                    if (target.exists()) throw IOException()
+                    writeAtomically(target) { output ->
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        copiedBytes += DigestInputStream(input, digest).copyTo(output, 64 * 1024)
+                        if (encodeHash(digest.digest()) != sourceHashes.getValue(original)) throw IOException()
                     }
                 }
-                migrationJournal.delete()
+                if (from == GalleryStorageLocation.Hidden) {
+                    RootGalleryFiles.readFiles(replacements.keys.filter(::needsCopy), ::copy)
+                } else {
+                    for (original in replacements.keys) {
+                        if (needsCopy(original)) openGalleryFile(original).use { copy(original, it) }
+                    }
+                }
             }
-        } catch (_: Exception) {
-            false
+            logPhase("files copied and verified ($copiedBytes bytes copied)")
+            if (indexChecksum(sourceIndex) != sourceIndexHash || indexChecksum(targetIndex) != previousIndexHash) throw IOException()
+            writeAtomically(targetIndex) { it.write(content) }
+            logPhase("target index committed")
+            val completed = finishMove(from, targetLocation, albums, pending)
+            logPhase(if (completed) "source cleaned up" else "source cleanup pending")
+            return result.copy(cleanupPending = !completed)
+        } catch (exception: Exception) {
+            logPhase("migration interrupted (${exception.javaClass.simpleName})")
+            recoverMigration(retry = true)
+            if (switchLocation && storageLocation == targetLocation) {
+                return result.copy(cleanupPending = migrationJournal.exists())
+            }
+            throw exception
         }
     }
 
-    private fun finishMove(from: GalleryStorageLocation, target: GalleryStorageLocation, albums: List<GalleryAlbum>, pending: JSONObject) {
+    private fun recoverMigration(retry: Boolean, deferCleanup: Boolean = false): Boolean {
+        if (!migrationJournal.exists()) {
+            storage.migrationRecovery = null
+            return true
+        }
+        if (!retry) storage.migrationRecovery?.let { return it }
+        val startedAt = System.nanoTime()
+        val canWrite = try {
+            val pending = JSONObject(migrationJournal.readText())
+            val from = GalleryStorageLocation.valueOf(pending.getString("from"))
+            val target = if (pending.has("target")) GalleryStorageLocation.valueOf(pending.getString("target"))
+                else if (from == GalleryStorageLocation.App) GalleryStorageLocation.Storage else GalleryStorageLocation.App
+            val hiddenMove = from == GalleryStorageLocation.Hidden || target == GalleryStorageLocation.Hidden
+            if (hiddenMove) {
+                when (storage.rootAvailable) {
+                    null -> return false
+                    false -> return migrationJournal.delete()
+                    true -> Unit
+                }
+            }
+            val switchLocation = pending.getBoolean("switchLocation")
+            val migrationId = pending.optString("id")
+            val locationCommitted = switchLocation && storageLocation == target &&
+                (migrationId.isEmpty() || migrationId == preferences.getString("gallery_committed_migration", null))
+            if (locationCommitted || pending.optBoolean("sourceCommitted")) {
+                if (deferCleanup && hiddenMove) {
+                    scope.launch { mutex.withLock { recoverMigration(retry = true) } }
+                } else {
+                    if (hiddenMove) runCatching { RootGalleryFiles.prepare() }
+                    clearMigratedSource(from, pending)
+                }
+                true
+            } else if (switchLocation && storageLocation != from) {
+                migrationJournal.delete()
+            } else {
+                if (hiddenMove) RootGalleryFiles.prepare()
+                checkStorageAccess(from)
+                checkStorageAccess(target)
+                val sourceIndex = galleryChild(directory(from), "albums.json")
+                val destination = directory(target)
+                val targetIndex = galleryChild(destination, "albums.json")
+                val imageTarget = galleryChild(destination, "images")
+                val targetImages = pending.getJSONObject("targetImages")
+                val hash = indexChecksum(targetIndex)
+                if (hash == pending.getString("indexHash")) {
+                    if (switchLocation && indexChecksum(sourceIndex) != pending.getString("sourceIndexHash")) throw IOException()
+                    val files = targetImages.keys().asSequence().map { galleryChild(imageTarget, it) }.toList()
+                    val hashes = fileChecksums(files)
+                    if (files.any { hashes[it] != targetImages.getString(it.name) }) throw IOException()
+                    finishMove(from, target, readIndex(destination, validateFiles = true), pending)
+                    true
+                } else {
+                    if (indexChecksum(sourceIndex) != pending.getString("sourceIndexHash")) throw IOException()
+                    if (hash == pending.getString("previousIndexHash")) {
+                        val newFiles = pending.getJSONArray("newFiles")
+                        val files = List(newFiles.length()) { galleryChild(imageTarget, newFiles.getString(it)) }
+                        val hashes = fileChecksums(files)
+                        deleteFiles(files.filter { hashes[it] == targetImages.getString(it.name) })
+                    }
+                    migrationJournal.delete()
+                }
+            }
+        } catch (exception: Exception) {
+            Log.w("GalleryMigration", "Journal recovery failed: ${exception.javaClass.simpleName}")
+            false
+        } finally {
+            Log.d("GalleryMigration", "Journal checked in ${(System.nanoTime() - startedAt) / 1_000_000} ms")
+        }
+        storage.migrationRecovery = canWrite.takeIf { migrationJournal.exists() }
+        return canWrite
+    }
+
+    private fun finishMove(from: GalleryStorageLocation, target: GalleryStorageLocation, albums: List<GalleryAlbum>, pending: JSONObject): Boolean {
         checkStorageAccess(from)
         val sourceDirectory = directory(from)
         val file = galleryChild(sourceDirectory, "albums.json")
         val before = pending.getString("sourceIndexHash")
         val actual = indexChecksum(file)
         if (pending.getBoolean("switchLocation")) {
-            if (actual != before || !preferences.edit().putString("gallery_storage_location", target.name).commit()) throw IOException()
+            if (actual != before) throw IOException()
+            if (!preferences.edit().putString("gallery_storage_location", target.name).apply {
+                    putString("gallery_committed_migration", pending.optString("id"))
+                    if (target == GalleryStorageLocation.Hidden) putString("gallery_location_before_hidden", from.name)
+                    if (from == GalleryStorageLocation.Hidden) remove("gallery_location_before_hidden")
+                }.commit()) throw IOException()
             Snapshot.withMutableSnapshot {
                 storage.location.value = target
                 state.value = albums
@@ -616,41 +780,57 @@ internal class GalleryStore(context: Context) {
             writeAtomically(migrationJournal) { it.write(pending.toString().encodeToByteArray()) }
             state.value = if (storageLocation == target) albums else readIndex(sourceDirectory)
         }
-        clearMigratedSource(from, pending)
+        val cleared = clearMigratedSource(from, pending)
+        storage.migrationRecovery = if (cleared) null else true
+        return cleared
     }
 
-    private fun clearMigratedSource(location: GalleryStorageLocation, pending: JSONObject) {
+    private fun clearMigratedSource(location: GalleryStorageLocation, pending: JSONObject): Boolean =
         runCatching {
             checkStorageAccess(location)
             val source = directory(location)
             val sourceIndex = galleryChild(source, "albums.json")
             val switched = pending.getBoolean("switchLocation")
+            val hiddenMove = location == GalleryStorageLocation.Hidden || pending.optString("target") == GalleryStorageLocation.Hidden.name
             val hash = if (switched) pending.getString("sourceIndexHash") else checksum(pending.getString("sourceRemaining").encodeToByteArray())
-            if (indexChecksum(sourceIndex) == hash) {
-                val sourceImages = pending.getJSONObject("sourceImages")
-                val images = galleryChild(source, "images")
-                val copied = mutableListOf<File>()
-                val removed = pending.getJSONArray("removedFiles")
-                repeat(removed.length()) {
-                    val name = removed.getString(it)
-                    val image = galleryChild(images, name)
-                    if (!image.exists()) return@repeat
-                    if (!image.isFile || checksum(image) != sourceImages.getString(name)) {
-                        migrationJournal.delete()
-                        return
-                    }
-                    copied.add(image)
+            val sourceImages = pending.getJSONObject("sourceImages")
+            val images = galleryChild(source, "images")
+            val removed = pending.getJSONArray("removedFiles")
+            val files = List(removed.length()) { galleryChild(images, removed.getString(it)) }
+            val hiddenHashes = if (location == GalleryStorageLocation.Hidden) fileChecksums(listOf(sourceIndex) + files) else null
+            val currentHash = if (hiddenHashes != null) hiddenHashes[sourceIndex].orEmpty() else indexChecksum(sourceIndex)
+            if (currentHash == hash || (switched && currentHash.isEmpty())) {
+                val hashes = hiddenHashes?.minus(sourceIndex) ?: fileChecksums(files)
+                if (hashes.any { (image, actual) -> actual != sourceImages.getString(image.name) } || indexChecksum(sourceIndex) != currentHash) {
+                    return@runCatching !hiddenMove && migrationJournal.delete()
                 }
-                if (indexChecksum(sourceIndex) == hash) {
-                    for (image in copied) if (!image.delete() && image.exists()) throw IOException()
-                    if (switched && sourceIndex.exists() && indexChecksum(sourceIndex) == hash && !sourceIndex.delete()) throw IOException()
-                }
+                if (switched && currentHash.isNotEmpty() && !deleteFile(sourceIndex)) throw IOException()
+                deleteFiles(hashes.keys)
+            } else if (hiddenMove) {
+                return@runCatching false
             }
             migrationJournal.delete()
+        }.getOrDefault(false)
+
+    private fun deleteFiles(files: Collection<File>) {
+        val (hidden, local) = files.partition(RootGalleryFiles::contains)
+        RootGalleryFiles.delete(hidden)
+        for (file in local) if (!file.delete() && file.exists()) throw IOException()
+    }
+
+    private fun fileChecksums(files: Collection<File>): Map<File, String> {
+        val (hidden, local) = files.partition(RootGalleryFiles::contains)
+        return buildMap {
+            putAll(RootGalleryFiles.checksums(hidden))
+            for (file in local) {
+                if (!file.exists()) continue
+                if (!file.isFile) throw IOException()
+                put(file, checksum(file))
+            }
         }
     }
 
-    private fun indexChecksum(file: File): String = if (file.exists()) checksum(file) else ""
+    private fun indexChecksum(file: File): String = fileChecksums(listOf(file))[file].orEmpty()
 
     private fun checksum(bytes: ByteArray): String = encodeHash(MessageDigest.getInstance("SHA-256").digest(bytes))
 
@@ -658,7 +838,7 @@ internal class GalleryStore(context: Context) {
 
     private fun checksum(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
+        openGalleryFile(file).use { input ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 val count = input.read(buffer)
@@ -673,12 +853,25 @@ internal class GalleryStore(context: Context) {
         val current = state.value.orEmpty()
         val album = current.firstOrNull { it.id == albumId } ?: return false
         val updated = update(album) ?: return false
-        val changed = if (updated.randomAlbum && updated.imagesInStorageOrder.size != album.imagesInStorageOrder.size) {
-            val (pinned, unpinned) = updated.imagesInStorageOrder.partition { it.pinned }
-            updated.copy(imageOrder = (pinned.shuffled() + unpinned.shuffled()).map { it.id })
-        } else updated
+        val changed = updated.shuffleAfterCountChange(album.imagesInStorageOrder.size)
         if (album != changed) commit(current.map { if (it.id == albumId) changed else it })
         return true
+    }
+
+    private fun GalleryAlbum.withoutImages(imageIds: Set<String>): GalleryAlbum {
+        val clearCover = coverImageId?.let { it in imageIds } == true
+        return copy(
+            imagesInStorageOrder = imagesInStorageOrder.filterNot { it.id in imageIds },
+            coverImageId = coverImageId.takeUnless { clearCover },
+            customCover = customCover.takeUnless { clearCover },
+            imageOrder = imageOrder.filterNot { it in imageIds },
+        )
+    }
+
+    private fun GalleryAlbum.shuffleAfterCountChange(previousCount: Int): GalleryAlbum {
+        if (!randomAlbum || imagesInStorageOrder.size == previousCount) return this
+        val (pinned, unpinned) = imagesInStorageOrder.partition { it.pinned }
+        return copy(imageOrder = (pinned.shuffled() + unpinned.shuffled()).map { it.id })
     }
 
     private fun appendImages(albumId: String, load: MutableList<GalleryImage>.() -> Unit): Int {
@@ -690,7 +883,7 @@ internal class GalleryStore(context: Context) {
                 it.copy(imagesInStorageOrder = images.asReversed() + it.imagesInStorageOrder)
             }
         } catch (exception: Exception) {
-            images.forEach { it.file.delete() }
+            images.forEach { runCatching { deleteFile(it.file) } }
             throw exception
         }
         return images.size
@@ -728,12 +921,23 @@ internal class GalleryStore(context: Context) {
         return GalleryImage(id, imageName(cleanName.ifEmpty { id }, extension), type, file, false, System.currentTimeMillis())
     }
 
-    private fun readIndex(directory: File = this.directory, validateFiles: Boolean = false): List<GalleryAlbum> {
-        val index = galleryChild(directory, "albums.json")
+    private fun readIndexContent(file: File): ByteArray? {
+        if (RootGalleryFiles.contains(file)) return RootGalleryFiles.readIndex(file)
+        if (!file.exists()) return null
+        if (!file.isFile) throw IOException()
+        return file.readBytes()
+    }
+
+    private fun readIndex(
+        directory: File = this.directory,
+        validateFiles: Boolean = false,
+        checkHiddenFiles: Boolean = validateFiles,
+        bytes: ByteArray? = readIndexContent(galleryChild(directory, "albums.json")),
+    ): List<GalleryAlbum> {
+        if (bytes == null) return emptyList()
         val imagesDirectory = galleryChild(directory, "images")
-        if (!index.exists()) return emptyList()
-        val saved = JSONArray(index.readText())
-        return List(saved.length()) { albumIndex ->
+        val saved = JSONArray(bytes.decodeToString())
+        val albums = List(saved.length()) { albumIndex ->
             val album = saved.getJSONObject(albumIndex)
             val images = album.getJSONArray("images")
             GalleryAlbum(
@@ -752,14 +956,22 @@ internal class GalleryStore(context: Context) {
                 sensitive = album.optBoolean("sensitive"),
             )
         }
+        if (checkHiddenFiles && RootGalleryFiles.contains(imagesDirectory)) {
+            val files = albums.flatMap { it.imagesInStorageOrder + listOfNotNull(it.customCover) }.map { it.file }.toSet()
+            if (RootGalleryFiles.existingFiles(files) != files) throw IOException()
+        }
+        return albums
     }
 
     private fun readImage(image: JSONObject, imagesDirectory: File, validateFile: Boolean): GalleryImage? {
         val name = image.getString("file")
         val file = File(imagesDirectory, name)
-        if (!name.matches(Regex("[0-9a-f-]{36}\\.[a-z0-9]{1,12}")) || (file.exists() && !file.isFile) ||
-            Files.isSymbolicLink(file.toPath()) || file.canonicalFile != file.absoluteFile
-        ) {
+        val validFile = name.matches(Regex("[0-9a-f-]{36}\\.[a-z0-9]{1,12}")) && if (RootGalleryFiles.contains(file)) {
+            true
+        } else {
+            (!file.exists() || file.isFile) && !Files.isSymbolicLink(file.toPath()) && file.canonicalFile == file.absoluteFile
+        }
+        if (!validFile) {
             if (validateFile) throw IOException()
             return null
         }
@@ -769,7 +981,7 @@ internal class GalleryStore(context: Context) {
             image.getString("mime"),
             file,
             image.optBoolean("pinned"),
-            image.optLong("savedAtMillis").takeIf { it > 0 } ?: file.lastModified(),
+            image.optLong("savedAtMillis").takeIf { it > 0 } ?: if (RootGalleryFiles.contains(file)) 0L else file.lastModified(),
             sensitive = image.optBoolean("sensitive"),
         )
     }
@@ -796,7 +1008,11 @@ internal class GalleryStore(context: Context) {
         return saved.toString().encodeToByteArray()
     }
 
-    private fun writeAtomically(file: File, write: (FileOutputStream) -> Unit) {
+    private fun writeAtomically(file: File, write: (OutputStream) -> Unit) {
+        if (RootGalleryFiles.contains(file)) {
+            RootGalleryFiles.writeAtomically(file, write)
+            return
+        }
         val parent = checkNotNull(file.parentFile)
         if (galleryChild(parent.canonicalFile, file.name) != file.absoluteFile) throw IOException()
         if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException()
@@ -822,6 +1038,8 @@ internal class GalleryStore(context: Context) {
     }
 
     private class StoreState(location: GalleryStorageLocation) {
+        var rootAvailable: Boolean? = null
+        var migrationRecovery: Boolean? = null
         val location = mutableStateOf(location)
         val albums = mutableStateOf<List<GalleryAlbum>?>(null)
         val migrating = mutableStateOf(false)

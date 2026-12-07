@@ -15,17 +15,47 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import kotlin.math.roundToInt
 
 class GalleryFileProvider : FileProvider()
+
+internal fun openGalleryFile(file: File): InputStream =
+    if (RootGalleryFiles.contains(file)) RootGalleryFiles.inputStream(file) else file.inputStream()
+
+internal fun pruneGalleryShares(context: Context) {
+    val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L
+    File(context.cacheDir, "gallery-share").listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+}
+
+internal suspend fun galleryShareUri(context: Context, file: File, name: String): Uri = withContext(Dispatchers.IO) {
+    val authority = "${context.packageName}.gallery"
+    if (!RootGalleryFiles.contains(file)) return@withContext FileProvider.getUriForFile(context, authority, file, name)
+    val directory = File(context.cacheDir, "gallery-share")
+    if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) throw IOException()
+    pruneGalleryShares(context)
+    val copy = File.createTempFile("image-", ".${file.extension}", directory)
+    try {
+        openGalleryFile(file).use { input ->
+            copy.outputStream().use { if (input.copyTo(it) == 0L) throw IOException() }
+        }
+        ensureActive()
+        FileProvider.getUriForFile(context, authority, copy, name)
+    } catch (error: Exception) {
+        copy.delete()
+        throw error
+    }
+}
 
 internal suspend fun saveImageToDocument(context: Context, source: File?, destination: Uri): Boolean =
     withContext(Dispatchers.IO) {
         if (source == null) return@withContext false
         try {
-            source.inputStream().use { input ->
+            openGalleryFile(source).use { input ->
                 val output = context.contentResolver.openOutputStream(destination, "wt") ?: return@withContext false
                 output.use { input.copyTo(it) > 0L }
             }
@@ -70,13 +100,24 @@ private fun decodeImageSource(source: ImageDecoder.Source, maxWidth: Int, maxHei
         }
     }
 
-internal fun decodeImageBitmap(file: File, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false): Bitmap? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-    decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null)
-} else {
+internal fun decodeImageBitmap(file: File, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false): Bitmap? {
+    val hidden = RootGalleryFiles.contains(file)
+    if (!hidden && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        return decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null)
+    }
+    fun decode(options: BitmapFactory.Options): Bitmap? = if (hidden) {
+        openGalleryFile(file).use { BitmapFactory.decodeStream(it, null, options) }
+    } else BitmapFactory.decodeFile(file.path, options)
+
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(file.path, options)
+    decode(options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) return null
     val orientation = runCatching {
-        ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        if (hidden) {
+            openGalleryFile(file).buffered().use {
+                ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            }
+        } else ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
     val swapAxes = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
     val targetHeight = if (fitHeight != null && fitWidth) {
@@ -93,7 +134,7 @@ internal fun decodeImageBitmap(file: File, maxSize: Int = 2560, fitHeight: Int? 
         val ratio = maxOf(options.outWidth.toDouble() / sourceFitWidth, options.outHeight.toDouble() / sourceFitHeight)
         while (options.inSampleSize * 2L <= ratio) options.inSampleSize *= 2
     }
-    BitmapFactory.decodeFile(file.path, options)?.let { bitmap ->
+    return decode(options)?.let { bitmap ->
         val transform = Matrix().apply {
             when (orientation) {
                 ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> setScale(-1f, 1f)

@@ -67,7 +67,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.GalleryImage
@@ -84,7 +83,9 @@ import cn.starlight.meowra.ui.widget.LayeredBackdrop
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.ui.widget.os4TextFieldColors
 import cn.starlight.meowra.ui.widget.rememberGalleryBitmap
+import cn.starlight.meowra.util.galleryShareUri
 import cn.starlight.meowra.util.galleryFitWidthZoom
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -173,7 +174,9 @@ internal fun GalleryImageScreen(
     } else imageBackdrop
     val glassMenu = if (glass) remember(image.id) { GalleryPictureGlassMenu() } else null
     val canAct = { !pager.isScrollInProgress && pages.getOrNull(pager.settledPage)?.id == image.id }
-    GalleryPictureActions(store, albumId, image, onDeleted = onBack, onEdit = { onEdit(image) }) { pictureActions, enabled ->
+    GalleryPictureActions(
+        store, albumId, image, onDeleted = onBack, onEdit = { onEdit(image) }, onMoved = onBack,
+    ) { pictureActions, enabled ->
         val back: @Composable () -> Unit = {
             GalleryHeaderButton(MiuixIcons.Symbol.ChevronBackward, R.string.navigate_back, mirrored = rtl,
                 enabled = active && showControls,
@@ -254,6 +257,7 @@ internal fun GalleryPictureActions(
     image: GalleryImage,
     onDeleted: () -> Unit = {},
     onEdit: (() -> Unit)? = null,
+    onMoved: (() -> Unit)? = null,
     content: @Composable (List<GalleryPictureAction>, Boolean) -> Unit,
 ) {
     val appearance = LocalMeowraStyle.current.appearance
@@ -263,6 +267,7 @@ internal fun GalleryPictureActions(
     var working by remember(image.id) { mutableStateOf(false) }
     var renaming by rememberSaveable(image.id) { mutableStateOf(false) }
     var deleting by rememberSaveable(image.id) { mutableStateOf(false) }
+    var choosingDestination by rememberSaveable(image.id) { mutableStateOf(false) }
     val failed = { Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show() }
     var pendingSaveId by rememberSaveable { mutableStateOf<String?>(null) }
     val saveDocument = rememberLauncherForActivityResult(CreateDocument(image.mime)) { uri ->
@@ -298,16 +303,24 @@ internal fun GalleryPictureActions(
             },
             GalleryPictureAction(MiuixIcons.Symbol.Edit, R.string.gallery_image_rename) { renaming = true },
             GalleryPictureAction(MiuixIcons.Symbol.Share, R.string.gallery_image_share) {
-                runCatching {
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.gallery", image.file, image.name)
-                    val share = Intent(Intent.ACTION_SEND).apply {
-                        type = image.mime
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        clipData = ClipData.newRawUri(image.name, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                working = true
+                scope.launch {
+                    try {
+                        val uri = galleryShareUri(context, image.file, image.name)
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = image.mime
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            clipData = ClipData.newRawUri(image.name, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(share, null))
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        failed()
+                    } finally {
+                        working = false
                     }
-                    context.startActivity(Intent.createChooser(share, null))
-                }.onFailure { failed() }
+                }
             },
             GalleryPictureAction(MiuixIcons.Symbol.More, R.string.gallery_image_more, options = buildList {
                 add(R.string.gallery_image_save_to_album to {
@@ -320,6 +333,7 @@ internal fun GalleryPictureActions(
                     }
                 })
                 if (onEdit != null) add(R.string.gallery_edit_photo to onEdit)
+                if (onMoved != null) add(R.string.gallery_image_move_to_album to { choosingDestination = true })
                 add((if (image.sensitive) R.string.gallery_image_unmark_sensitive else R.string.gallery_image_mark_sensitive) to {
                     working = true
                     scope.launch {
@@ -336,6 +350,34 @@ internal fun GalleryPictureActions(
         !working && pendingSaveId == null,
     )
 
+    if (choosingDestination && onMoved != null) {
+        var destinationId by rememberSaveable(image.id) { mutableStateOf<String?>(null) }
+        GalleryDestinationDialog(
+            store = store,
+            selectedId = destinationId,
+            onSelectionChange = { destinationId = it },
+            onDismiss = { if (!working) choosingDestination = false },
+            excludedAlbumId = albumId,
+            confirmLabel = R.string.gallery_image_move,
+            enabled = !working,
+            onSelect = { album ->
+                if (!working) {
+                    working = true
+                    scope.launch {
+                        try {
+                            if (store.moveImage(albumId, image.id, album.id)) {
+                                choosingDestination = false
+                                Toast.makeText(context, context.getString(R.string.gallery_image_moved, album.name), Toast.LENGTH_SHORT).show()
+                                onMoved()
+                            } else failed()
+                        } finally {
+                            working = false
+                        }
+                    }
+                }
+            },
+        )
+    }
     if (renaming) {
         val field = rememberTextFieldState(image.name)
         val name = field.text.toString().trim()

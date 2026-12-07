@@ -11,6 +11,14 @@ import java.net.URI
 import java.util.Locale
 import java.util.UUID
 
+private val httpAuthorityPrefix = Regex("^(?:https?:)?//[^/?#]*", RegexOption.IGNORE_CASE)
+
+internal fun String.encodeUrlPipes(): String {
+    if ('|' !in this) return this
+    val start = httpAuthorityPrefix.find(this)?.value?.length ?: 0
+    return substring(0, start) + substring(start).replace("|", "%7C")
+}
+
 internal fun isDuplicateConfigurationName(name: String, configurations: List<ImageConfiguration>, excludingId: String? = null): Boolean {
     val normalizedName = name.trim().lowercase(Locale.ROOT)
     return normalizedName.isNotEmpty() && configurations.any {
@@ -22,15 +30,13 @@ internal fun normalizeConfigurationUrl(input: String): String? = runCatching {
     val value = input.trim()
     if (value.isBlank()) return@runCatching null
     val explicitScheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*://").containsMatchIn(value)
-    val normalized = if (explicitScheme) value else "https://$value"
+    val normalized = (if (explicitScheme) value else "https://$value").encodeUrlPipes()
     val uri = URI(normalized)
     if (!uri.scheme.equals("https", ignoreCase = true) && !uri.scheme.equals("http", ignoreCase = true)) return@runCatching null
     val address = uri.toURL()
     if (address.host.isNullOrBlank() || address.port !in -1..65535) return@runCatching null
     normalized
 }.getOrNull()
-
-internal fun isValidConfigurationUrl(url: String): Boolean = normalizeConfigurationUrl(url) != null
 
 internal fun ConfigurationState.save(
     id: String?, name: String, description: String, url: String, weight: Int,
@@ -56,8 +62,8 @@ internal fun SharedPreferences.readConfigurations(): ConfigurationState = runCat
             val item = array.optJSONObject(index) ?: continue
             val id = item.optString("id")
             val name = item.optString("name").trim()
-            val url = item.optString("url")
-            if (id.isNotBlank() && name.isNotBlank() && isValidConfigurationUrl(url) && none { it.id == id }) {
+            val url = normalizeConfigurationUrl(item.optString("url"))
+            if (id.isNotBlank() && name.isNotBlank() && url != null && none { it.id == id }) {
                 val returnType = item.optString("returnType")
                 add(ImageConfiguration(
                     id, name, item.optString("description"), url, item.optInt("weight", 100).coerceIn(1, 100),

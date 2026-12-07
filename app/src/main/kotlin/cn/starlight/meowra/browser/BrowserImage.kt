@@ -1,21 +1,93 @@
 package cn.starlight.meowra.browser
 
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.WebView
+import cn.starlight.meowra.util.encodeUrlPipes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
 import java.util.Base64
 
 internal data class BrowserImage(val file: File, val name: String, val mime: String)
 
-internal suspend fun WebView.captureBrowserImage(cacheDir: File, isCurrent: () -> Boolean): BrowserImage? {
+private val pixivMasterPath = Regex("""/(?:c/[^/]+/)?img-master(/img/(?:[^/]+/)*[^/]+)_master[0-9]+(\.[A-Za-z0-9]+)$""")
+
+internal fun pixivImageReferer(address: String): String? {
+    val source = runCatching { URI(address) }.getOrNull() ?: return null
+    return "https://www.pixiv.net/".takeIf {
+        source.scheme.equals("https", true) && source.host.equals("i.pximg.net", true) &&
+            source.rawUserInfo == null && (source.port == -1 || source.port == 443)
+    }
+}
+
+private fun pixivOriginalAddress(address: String): URI? {
+    val source = runCatching { URI(address.encodeUrlPipes()) }.getOrNull() ?: return null
+    if ((!source.scheme.equals("https", true) && !source.scheme.equals("http", true)) ||
+        source.host.isNullOrBlank() || source.rawUserInfo != null || source.port !in -1..65535
+    ) return null
+    val rawPath = source.rawPath ?: return null
+    val match = pixivMasterPath.find(rawPath) ?: return null
+    val path = rawPath.replaceRange(match.range, "/img-original${match.groupValues[1]}${match.groupValues[2]}")
+    return URI("${source.scheme}://${source.rawAuthority}$path" +
+        source.rawQuery?.let { "?$it" }.orEmpty())
+}
+
+private suspend fun downloadBrowserOriginal(address: URI, userAgent: String, output: File, pixivRefererFix: Boolean): String? = try {
+    withTimeoutOrNull(12_000) {
+        withContext(Dispatchers.IO) {
+            val limit = 64L * 1024 * 1024
+            val connection = address.toURL().openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 4_000
+                connection.readTimeout = 4_000
+                connection.setRequestProperty("User-Agent", userAgent)
+                connection.setRequestProperty("Accept", "image/*")
+                if (pixivRefererFix) pixivImageReferer(address.toString())?.let { connection.setRequestProperty("Referer", it) }
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
+                val length = connection.contentLengthLong
+                if (length == 0L || length > limit) return@withContext null
+                var copied = 0L
+                connection.inputStream.use { input ->
+                    output.outputStream().use { file ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            copied += count
+                            if (copied > limit) return@withContext null
+                            file.write(buffer, 0, count)
+                        }
+                    }
+                }
+                if (copied == 0L || (length >= 0L && copied != length)) return@withContext null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(output.path, bounds)
+                bounds.outMimeType?.takeIf { it.startsWith("image/") && bounds.outWidth > 0 && bounds.outHeight > 0 }
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
+} catch (error: Exception) {
+    if (error is CancellationException) throw error
+    null
+}
+
+internal suspend fun WebView.captureBrowserImage(
+    cacheDir: File, highQualitySave: Boolean, pixivRefererFix: Boolean, isCurrent: () -> Boolean,
+): BrowserImage? {
     if (!isCurrent()) return null
     var archive: File? = null
     var image: File? = null
@@ -95,9 +167,12 @@ internal suspend fun WebView.captureBrowserImage(cacheDir: File, isCurrent: () -
         val selected = JSONArray(raw)
         val address = selected.optString(0).takeIf { it.isNotBlank() } ?: return null
         val addresses = listOf(selected.optString(1), selected.optString(2)).filter(String::isNotBlank).distinct()
-        val source = Uri.parse(address)
         val output = File.createTempFile("browser-", ".image", cacheDir).also { image = it }
-        val mime = if (source.scheme.equals("data", true)) {
+        val original = if (highQualitySave) pixivOriginalAddress(address) else null
+        val originalMime = original?.let { downloadBrowserOriginal(it, settings.userAgentString, output, pixivRefererFix) }
+        if (original != null && (!isCurrent() || selectedImage() != raw || !isCurrent())) return null
+        val source = Uri.parse(if (originalMime != null) original.toString() else address)
+        val mime = originalMime ?: if (source.scheme.equals("data", true)) {
             withContext(Dispatchers.IO) {
                 val comma = address.indexOf(',')
                 if (comma <= 5) return@withContext null

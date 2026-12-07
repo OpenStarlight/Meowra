@@ -54,26 +54,28 @@ internal fun GalleryDestinationDialog(
     store: GalleryStore,
     selectedId: String?,
     onSelectionChange: (String) -> Unit,
-    onCreateAlbum: () -> Unit,
     onDismiss: () -> Unit,
+    excludedAlbumId: String? = null,
+    confirmLabel: Int = R.string.gallery_image_save_to_album,
+    enabled: Boolean = true,
+    onCreateAlbum: (() -> Unit)? = null,
     onSelect: (GalleryAlbum) -> Unit,
 ) {
-    val albums = store.albums
+    val albums = store.albums.filterNot { it.id == excludedAlbumId }
     val loaded = store.loaded
     val maskSensitiveContent = LocalGallerySettings.current.maskSensitiveContent
     val selected = albums.firstOrNull { it.id == selectedId } ?: albums.singleOrNull()
     val style = LocalMeowraStyle.current
     val material = style.appearance == Appearance.Material
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val newAlbumLabel = stringResource(R.string.gallery_create)
     MeowraActionDialog(
         title = stringResource(R.string.gallery_choose_album),
         onDismiss = onDismiss,
-        confirmLabel = stringResource(R.string.gallery_image_save_to_album),
-        canConfirm = loaded && selected != null,
-        onConfirm = { if (loaded && selected != null) onSelect(selected) },
-        extraActionLabel = newAlbumLabel.takeIf { loaded },
-        onExtraAction = onCreateAlbum,
+        confirmLabel = stringResource(confirmLabel),
+        canConfirm = enabled && loaded && selected != null,
+        onConfirm = { if (enabled && loaded && selected != null) onSelect(selected) },
+        extraActionLabel = if (loaded && onCreateAlbum != null) stringResource(R.string.gallery_create) else null,
+        onExtraAction = onCreateAlbum ?: {},
     ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!loaded || albums.isEmpty()) {
@@ -87,7 +89,7 @@ internal fun GalleryDestinationDialog(
                         Icon(painterResource(R.drawable.ic_nav_gallery), null, Modifier.size(24.dp), tint = style.primary)
                     }
                     if (loaded) {
-                        val emptyLabel = stringResource(R.string.gallery_empty)
+                        val emptyLabel = stringResource(if (excludedAlbumId == null) R.string.gallery_empty else R.string.gallery_no_other_albums)
                         if (material) Text(emptyLabel, color = style.secondaryText, style = style.body)
                         else MiuixText(emptyLabel, color = style.secondaryText, style = style.body)
                     }
@@ -100,7 +102,7 @@ internal fun GalleryDestinationDialog(
                     itemsIndexed(albums, key = { _, album -> album.id }) { index, album ->
                         val checked = selected?.id == album.id
                         val count = pluralStringResource(R.plurals.gallery_image_count, album.images.size, album.images.size)
-                        val onClick = { onSelectionChange(album.id) }
+                        val onClick: () -> Unit = { if (enabled) onSelectionChange(album.id) }
                         val image: @Composable () -> Unit = {
                             val cover = album.cover
                             val thumbnail = Modifier.size(46.dp).clip(RoundedCornerShape(9.dp))

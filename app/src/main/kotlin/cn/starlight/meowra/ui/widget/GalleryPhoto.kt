@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.ui.LocalMeowraStyle
+import cn.starlight.meowra.util.RootGalleryFiles
 import cn.starlight.meowra.util.decodeImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,7 +47,7 @@ private class GalleryBitmapCache(capacity: Int) : LruCache<GalleryBitmapKey, Bit
     override fun sizeOf(key: GalleryBitmapKey, value: Bitmap) = value.allocationByteCount
 
     suspend fun load(key: GalleryBitmapKey, thumbnail: Boolean): Bitmap? =
-        get(key) ?: withContext(if (thumbnail) Dispatchers.IO else galleryDecodeDispatcher) {
+        get(key) ?: withContext(if (thumbnail && !RootGalleryFiles.contains(key.file)) Dispatchers.IO else galleryDecodeDispatcher) {
             val (file, width, height, fitWidth) = key
             get(key) ?: runCatching {
                 decodeImageBitmap(file, width, fitHeight = height, fitWidth = fitWidth)

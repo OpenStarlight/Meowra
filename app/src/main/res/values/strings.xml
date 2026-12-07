@@ -104,6 +104,10 @@
     <string name="gallery_image_unmark_sensitive">Unmark as sensitive</string>
     <string name="gallery_image_sensitive">Sensitive content</string>
     <string name="gallery_image_save_to_album">Save</string>
+    <string name="gallery_image_move_to_album">Move to another album</string>
+    <string name="gallery_image_move">Move</string>
+    <string name="gallery_image_moved">Moved to “%1$s”</string>
+    <string name="gallery_no_other_albums">No other albums</string>
     <string name="gallery_image_delete">Delete</string>
     <string name="gallery_image_delete_message">Delete「%1$s」?</string>
     <string name="gallery_image_action_failed">Could not perform the action!</string>
@@ -124,6 +128,7 @@
     </plurals>
     <string name="browser_image_save_failed">Could not save image!</string>
     <string name="browser_json_link_failed">Could not find an image URL in the JSON response!</string>
+    <string name="browser_renderer_gone">The browser could no longer display this page.</string>
     <string name="settings">Settings</string>
     <string name="browser_settings">Browser Settings</string>
     <string name="browser_settings_summary">Customize the browser features configuration</string>
@@ -132,6 +137,11 @@
     <string name="browser_settings_disable_cache">Disable Cache</string>
     <string name="browser_settings_disable_cache_summary">Refresh pages without using the browser cache</string>
     <string name="browser_settings_user_agent">User Agent</string>
+    <string name="browser_settings_loading_indicator">Loading Indicator</string>
+    <string name="browser_loading_indicator_off">Off</string>
+    <string name="browser_loading_indicator_timeout">On timeout</string>
+    <string name="browser_loading_indicator_always">Always</string>
+    <string name="browser_loading_indicator_timeout_summary">Show after waiting 2 seconds for the page to respond.</string>
     <string name="browser_user_agent_system">System Default</string>
     <string name="browser_user_agent_desktop">Desktop</string>
     <string name="browser_user_agent_iphone" translatable="false">iPhone</string>
@@ -142,6 +152,17 @@
     <string name="settings_about_summary">App and developer information</string>
     <string name="gallery_settings">Gallery Settings</string>
     <string name="gallery_settings_summary">Customize the gallery features configuration</string>
+    <string name="extension_settings">Extensions</string>
+    <string name="extension_settings_summary">Some fun experimental features that may be unstable</string>
+    <string name="extension_high_quality_save">High Quality Saving</string>
+    <string name="extension_high_quality_save_summary">"Try to download a high quality original image if link supports\n
+        "
+    </string>
+    <string name="extension_pixiv_referer_fix">Pixiv Referer Fix</string>
+    <string name="extension_pixiv_referer_fix_summary">Edit Referer when visiting official Pixiv image host</string>
+    <string name="gallery_hidden_storage">Hidden Gallery Storage</string>
+    <string name="gallery_hidden_storage_location">Hidden Storage</string>
+    <string name="gallery_hidden_storage_summary">Store the gallery in a place that requires Root permission to access</string>
     <string name="gallery_settings_mask_sensitive">Mask Sensitive Content</string>
     <string name="gallery_settings_mask_sensitive_summary">Blur covers of sensitive albums and thumbnails of sensitive photos</string>
     <string name="gallery_storage_position">Storage Location</string>
@@ -151,6 +172,7 @@
     <string name="gallery_storage_permission_required">Allow storage access to use shared storage</string>
     <string name="gallery_moving">Moving gallery…</string>
     <string name="gallery_move_failed">Could not move the gallery! The current location is still in use</string>
+    <string name="gallery_move_cleanup_pending">Gallery location changed. Old files could not be removed</string>
     <string name="gallery_transfer_to_storage">Transfer to shared storage</string>
     <string name="gallery_transfer_to_app">Transfer to app storage</string>
     <string name="gallery_transfer_from_app_summary">Move albums from app storage and skip matching names</string>

@@ -2,6 +2,7 @@ package cn.starlight.meowra.browser
 
 import android.util.JsonReader
 import android.util.JsonToken
+import cn.starlight.meowra.util.encodeUrlPipes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -40,7 +41,7 @@ internal suspend fun resolveBrowserJsonLink(url: String, key: String, userAgent:
                                 ?: return@withContext null
                             val redirected = if (location.startsWith('?')) {
                                 address.toString().substringBefore('#').substringBefore('?') + location
-                            } else address.resolve(location).toString()
+                            } else address.resolve(location.encodeUrlPipes()).toString()
                             address = browserJsonHttpUri(redirected) ?: return@withContext null
                             return@repeat
                         }
@@ -118,7 +119,7 @@ private fun JsonReader.findBrowserJsonLink(path: List<MatchResult>?, depth: Int 
     }
 }
 
-private fun browserJsonHttpUri(value: String): URI? = runCatching { URI(value) }.getOrNull()?.takeIf {
+private fun browserJsonHttpUri(value: String): URI? = runCatching { URI(value.encodeUrlPipes()) }.getOrNull()?.takeIf {
     (it.scheme.equals("https", true) || it.scheme.equals("http", true)) &&
         !it.host.isNullOrBlank() && it.port in -1..65535
 }

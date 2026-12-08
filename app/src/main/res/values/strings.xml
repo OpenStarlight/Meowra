@@ -3,13 +3,14 @@
     <string name="app_name" translatable="false">Meowra</string>
     <string name="home">Home</string>
     <string name="home_version_badge" translatable="false">v%1$s</string>
-    <string name="home_no_configuration">No configurations</string>
-    <string name="home_create_configuration_hint">Create a configuration on the Configurations page</string>
-    <string name="home_start">Tap to start</string>
-    <string name="home_active_configuration">Active configuration: %1$s</string>
-    <string name="home_active_configuration_count">Active configurations: %1$d</string>
-    <string name="home_no_enabled_configuration">No active configuration</string>
-    <string name="home_enable_configuration_hint">Enable a configuration on the Configs page</string>
+    <string name="home_postcard_title">Meow~\nRua!</string>
+    <string name="home_start">Open a blind box</string>
+    <string name="home_add_source">Add a picture source</string>
+    <string name="home_choose_configuration">Choose a source</string>
+    <string name="home_create_configuration_hint">Add one source to start exploring</string>
+    <string name="home_enable_configuration_hint">Enable a source to start exploring</string>
+    <string name="home_active_configuration">From %1$s</string>
+    <string name="home_active_configuration_count">Picking randomly from %1$d active sources</string>
     <string name="home_configuration_count">Configurations</string>
     <string name="home_launch_count">Launches</string>
     <string name="home_running_mode">Running mode</string>
@@ -133,7 +134,7 @@
     </plurals>
     <string name="browser_image_save_failed">Could not save image!</string>
     <string name="browser_json_link_failed">Could not find an image URL in the JSON response!</string>
-    <string name="browser_renderer_gone">The browser could no longer display this page.</string>
+    <string name="browser_renderer_gone">The browser could no longer display this page!</string>
     <string name="settings">Settings</string>
     <string name="browser_settings">Browser Settings</string>
     <string name="browser_settings_summary">Customize the browser features configuration</string>
@@ -205,7 +206,7 @@
     <string name="about_developer">Developer</string>
     <string name="about_other">Other</string>
     <string name="about_source_repository">Project Source Repository</string>
-    <string name="about_open_illustration">Open illustration on Pixiv</string>
+    <string name="about_artwork_source">Artwork Source</string>
     <string name="about_developer_name" translatable="false">Stars</string>
     <string name="about_developer_handle" translatable="false">\@Stars_Azusa</string>
     <string name="appearance">Interface Style</string>
@@ -239,6 +240,13 @@
     <string name="theme_tab_bottom_bar">Bottom Bar</string>
     <string name="theme_tab_background">Background</string>
     <string name="theme_mode">Color Mode</string>
+    <string name="home_style">Home Style</string>
+    <string name="home_style_random">Random</string>
+    <string name="home_style_brown">Cocoa Brown</string>
+    <string name="home_style_yellow">Butter Yellow</string>
+    <string name="home_style_blue">Sky Blue</string>
+    <string name="home_style_black">Graphite Black</string>
+    <string name="home_style_purple">Lilac Purple</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_palette">Color Source</string>

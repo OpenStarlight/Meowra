@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="home">主页</string>
-    <string name="home_no_configuration">暂无配置</string>
-    <string name="home_create_configuration_hint">请前往配置页创建配置</string>
-    <string name="home_start">点击开始</string>
-    <string name="home_active_configuration">已启用配置：%1$s</string>
-    <string name="home_active_configuration_count">已启用 %1$d 个配置</string>
-    <string name="home_no_enabled_configuration">未启用配置</string>
-    <string name="home_enable_configuration_hint">请前往配置页启用配置</string>
+    <string name="home_postcard_title">喵~\nRua！</string>
+    <string name="home_start">拆开盲盒</string>
+    <string name="home_add_source">添加图片源</string>
+    <string name="home_choose_configuration">选择图片源</string>
+    <string name="home_create_configuration_hint">添加一个图片源即可开始探索</string>
+    <string name="home_enable_configuration_hint">启用一个图片源即可开始探索</string>
+    <string name="home_active_configuration">来自「%1$s」</string>
+    <string name="home_active_configuration_count">从 %1$d 个已启用的图片源中随机投递</string>
     <string name="home_configuration_count">配置数量</string>
     <string name="home_launch_count">启动次数</string>
     <string name="home_running_mode">运行模式</string>
@@ -127,7 +128,7 @@
     </plurals>
     <string name="browser_image_save_failed">图片保存失败！</string>
     <string name="browser_json_link_failed">未能从 JSON 响应中找到图片链接！</string>
-    <string name="browser_renderer_gone">浏览器无法继续显示此页面</string>
+    <string name="browser_renderer_gone">浏览器无法继续显示此页面！</string>
     <string name="settings">设置</string>
     <string name="browser_settings">浏览器设置</string>
     <string name="browser_settings_summary">自定义浏览器的功能配置</string>
@@ -185,7 +186,7 @@
     <string name="gallery_transfer_empty">来源位置没有相册</string>
     <string name="gallery_transfer_result">已转移 %1$d 个相册，跳过 %2$d 个同名相册</string>
     <string name="gallery_album_private">私密相册</string>
-    <string name="gallery_album_private_summary">打开或编辑此相册时需要通过系统认证</string>
+    <string name="gallery_album_private_summary">打开或编辑相册时需要通过系统认证</string>
     <string name="gallery_album_unlock">解锁相册</string>
     <string name="gallery_album_sensitive">敏感相册</string>
     <string name="gallery_album_sensitive_summary">开启敏感内容遮罩时模糊相册封面</string>
@@ -196,7 +197,7 @@
     <string name="about_developer">开发者</string>
     <string name="about_other">其他</string>
     <string name="about_source_repository">项目开源仓库</string>
-    <string name="about_open_illustration">在 Pixiv 查看插画</string>
+    <string name="about_artwork_source">艺术作品来源</string>
     <string name="appearance">界面风格</string>
     <string name="appearance_summary">选择应用的界面风格</string>
 
@@ -225,6 +226,13 @@
     <string name="theme_tab_bottom_bar">底栏</string>
     <string name="theme_tab_background">背景</string>
     <string name="theme_mode">深浅色</string>
+    <string name="home_style">主页风格</string>
+    <string name="home_style_random">随机</string>
+    <string name="home_style_brown">可可棕</string>
+    <string name="home_style_yellow">奶油黄</string>
+    <string name="home_style_blue">晴空蓝</string>
+    <string name="home_style_black">石墨黑</string>
+    <string name="home_style_purple">丁香紫</string>
     <string name="theme_light">浅色</string>
     <string name="theme_dark">深色</string>
     <string name="theme_palette">色彩来源</string>

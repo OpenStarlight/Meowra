@@ -62,6 +62,8 @@ import cn.starlight.meowra.ui.ThemeMode
 import cn.starlight.meowra.ui.ThemePalette
 import cn.starlight.meowra.ui.MeowraPage
 import cn.starlight.meowra.ui.PrivateAlbumAuthTimeout
+import cn.starlight.meowra.ui.screen.HomePostcardSession
+import cn.starlight.meowra.ui.screen.HomePostcardTheme
 import cn.starlight.meowra.ui.screen.MeowraScreen
 import cn.starlight.meowra.util.PrivateAlbumAuthentication
 import cn.starlight.meowra.util.PrivateAlbumSession
@@ -99,6 +101,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val homePostcards = ViewModelProvider(this)[HomePostcardSession::class.java]
         val gallery = GalleryStore(applicationContext)
         lifecycleScope.launch {
             val available = SystemUtil.hasRoot()
@@ -141,6 +144,8 @@ class MainActivity : ComponentActivity() {
         }
         var appearance by mutableStateOf(Appearance.entries.firstOrNull { it.name == preferences.getString("appearance", null) } ?: Appearance.Material)
         var themeMode by mutableStateOf(ThemeMode.entries.firstOrNull { it.name == preferences.getString("theme_mode", null) } ?: ThemeMode.System)
+        val savedHomeStyle = preferences.getString("home_postcard_theme", null)
+        var homePostcardTheme by mutableStateOf(HomePostcardTheme.entries.firstOrNull { it.name == savedHomeStyle })
         val savedPalette = preferences.getString("theme_palette", null)
         val savedStyle = preferences.getString("palette_style", null)
         val savedSpec = preferences.getString("palette_spec", null)
@@ -239,6 +244,8 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }) {
                         MeowraScreen(
                             page = page,
+                            homePostcard = homePostcards.postcard(homePostcardTheme),
+                            homePostcardTheme = homePostcardTheme,
                             appearance = appearance,
                             language = language,
                             themeMode = themeMode,
@@ -327,6 +334,10 @@ class MainActivity : ComponentActivity() {
                             onThemeModeChange = {
                                 themeMode = it
                                 preferences.edit { putString("theme_mode", it.name) }
+                            },
+                            onHomePostcardThemeChange = {
+                                homePostcardTheme = it
+                                preferences.edit { putString("home_postcard_theme", it?.name) }
                             },
                             onPaletteChange = {
                                 palette = it

@@ -23,8 +23,16 @@ android {
         applicationId = "cn.starlight.meowra"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10002
-        versionName = "1.2.0"
+        versionCode = 10004
+        versionName = "1.3.1"
+    }
+
+    buildTypes {
+        release {
+            optimization {
+                enable = true
+            }
+        }
     }
 
     releaseSigning.getProperty("storeFile")?.let { path ->

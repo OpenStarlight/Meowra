@@ -18,7 +18,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -139,7 +138,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
@@ -161,6 +159,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import cn.starlight.meowra.R
@@ -318,6 +317,8 @@ private enum class ThemeTab(val label: Int) {
 @Composable
 internal fun MeowraScreen(
     page: MeowraPage,
+    homePostcard: HomePostcard,
+    homePostcardTheme: HomePostcardTheme?,
     appearance: Appearance,
     language: AppLanguage,
     themeMode: ThemeMode,
@@ -350,6 +351,7 @@ internal fun MeowraScreen(
     onAppearanceChange: (Appearance) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onHomePostcardThemeChange: (HomePostcardTheme?) -> Unit,
     onPaletteChange: (PaletteSettings) -> Unit,
     onBottomBarChange: (BottomBarSettings) -> Unit,
     onInteractionChange: (InteractionSettings) -> Unit,
@@ -597,7 +599,7 @@ internal fun MeowraScreen(
         selectTab(when (destination) {
             MeowraPage.Theme, MeowraPage.About, MeowraPage.References, MeowraPage.BrowserSettings,
             MeowraPage.GallerySettings, MeowraPage.ExtensionSettings -> MeowraPage.Settings.ordinal
-            MeowraPage.ConfigurationEditor -> MeowraPage.Configurations.ordinal
+            MeowraPage.ConfigurationEditor -> pager.currentPage
             MeowraPage.GalleryAlbumEditor -> MeowraPage.Gallery.ordinal
             else -> destination.ordinal
         })
@@ -644,7 +646,7 @@ internal fun MeowraScreen(
                 editedImageToShow = null
                 stack.removeAt(stack.lastIndex)
             }
-            ConfigurationEditorRoute -> navigate(MeowraPage.Configurations)
+            ConfigurationEditorRoute -> navigate(MeowraMainPages[pager.currentPage])
             ReferencesRoute -> {
                 stack.removeAt(stack.lastIndex)
                 onNavigate(MeowraPage.About)
@@ -786,11 +788,14 @@ internal fun MeowraScreen(
             ) {
                 when (destination) {
                     MeowraPage.Home -> HomeContent(
+                        postcard = homePostcard,
                         enabledConfigurations = configurations.enabled,
                         versionName = appInfo.versionName.orEmpty(),
                         configurationCount = configurations.items.size,
                         launchCount = launchCount,
                         rootAvailable = rootAvailable,
+                        motionActive = stack.lastOrNull() == MainRoute && pager.currentPage == MeowraPage.Home.ordinal &&
+                            activityLifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED),
                         onOpenConfigurations = {
                             if (browserUrl == null) {
                                 resetLaunchCountUntil = 0L
@@ -814,7 +819,10 @@ internal fun MeowraScreen(
                                 val initialConfiguration = configurations.pickEnabled()
                                 if (initialConfiguration == null) {
                                     resetLaunchCountUntil = 0L
-                                    navigate(MeowraPage.Configurations)
+                                    if (configurations.items.isEmpty()) {
+                                        editingConfigurationId = null
+                                        navigate(MeowraPage.ConfigurationEditor)
+                                    } else navigate(MeowraPage.Configurations)
                                 } else {
                                     val route = BrowserRoute(
                                         initialConfiguration.url,
@@ -1017,14 +1025,20 @@ internal fun MeowraScreen(
                             ThemeTab.General -> SettingGroup {
                                 SettingCombo(
                                     R.string.theme_mode, ThemeMode.entries.map { stringResource(it.label) },
-                                    themeMode.ordinal, 0, 2, choiceBackdrop,
+                                    themeMode.ordinal, 0, 3, choiceBackdrop,
                                     icon = MiuixIcons.Symbol.DisplayBrightness,
                                 ) { onThemeModeChange(ThemeMode.entries[it]) }
+                                val homeStyles = listOf<HomePostcardTheme?>(null) + HomePostcardTheme.entries
+                                SettingCombo(
+                                    R.string.home_style, homeStyles.map { stringResource(it?.label ?: R.string.home_style_random) },
+                                    homeStyles.indexOf(homePostcardTheme), 1, 3, choiceBackdrop,
+                                    iconRes = R.drawable.ic_nav_home,
+                                ) { onHomePostcardThemeChange(homeStyles[it]) }
                                 SettingSlider(
                                     R.string.settings_page_scale, R.string.settings_page_scale_summary,
                                     interaction.pageScale, 80f..110f, true,
                                     { onInteractionChange(interaction.copy(pageScale = it)) },
-                                    index = 1, count = 2,
+                                    index = 2, count = 3,
                                     miuixKeyPoints = listOf(80f, 90f, 100f, 110f),
                                     iconRes = R.drawable.ic_gesture_aspect_ratio,
                                 )
@@ -1359,8 +1373,8 @@ internal fun MeowraScreen(
                                 editorFields.description.text.toString(), editorFields.url.text.toString(),
                                 editorFields.weight.intValue, editorFields.returnType.value, editorFields.imageLinkKey.text.toString(),
                             )
-                            navigate(MeowraPage.Configurations)
                             if (saved != configurations) onConfigurationsChange(saved)
+                            navigate(MeowraMainPages[pager.currentPage])
                         }
                     }
                     TopBarActionButton(stringResource(R.string.config_save), editing && editorFields.canSave, onClick = save)
@@ -1443,7 +1457,6 @@ internal fun MeowraScreen(
                 topModifier = topModifier.barBlur(backdrop, canvas, ProgressiveBlur.Top)
             }
             val topBar: @Composable () -> Unit = {
-                // 关闭二级页的标题居中，同时保留整行可用宽度
                 val centerObstruction = if (isSubpage) Dp.Infinity else Dp.Unspecified
                 when {
                     material -> {
@@ -2128,14 +2141,11 @@ private fun AboutContent(version: String, phase: State<Float>, scroll: ScrollSta
     ) {
         Image(
             painterResource(R.drawable.about_illustration),
-            contentDescription = stringResource(R.string.about_open_illustration),
+            contentDescription = null,
             modifier = Modifier.size(width = 90.dp, height = 160.dp)
                 .graphicsLayer {
                     translationX = 5.dp.toPx()
                     translationY = 4.dp.toPx() - 3.dp.toPx() * sin(phase.value)
-                }
-                .clickable(interactionSource = null, indication = null, role = Role.Button) {
-                    uriHandler.openUri("https://www.pixiv.net/artworks/101563417")
                 },
             contentScale = ContentScale.Fit,
         )
@@ -2198,12 +2208,17 @@ private fun AboutContent(version: String, phase: State<Float>, scroll: ScrollSta
         CompositionLocalProvider(LocalBackgroundCardAlpha provides 1f) {
             SettingGroup {
                 SettingRow(
-                    R.string.about_source_repository, 0, 2,
+                    R.string.about_source_repository, 0, 3,
                     onClick = { uriHandler.openUri("https://github.com/OpenStarlight/Meowra") },
                     trailing = { Symbol(MiuixIcons.Symbol.Link, null, Modifier.size(18.dp), tint = style.secondaryText) },
                 )
                 SettingRow(
-                    MeowraPage.References.title(), 1, 2, onClick = onOpenReferences,
+                    R.string.about_artwork_source, 1, 3,
+                    onClick = { uriHandler.openUri("https://www.pixiv.net/users/1688603") },
+                    trailing = { Symbol(MiuixIcons.Symbol.Link, null, Modifier.size(18.dp), tint = style.secondaryText) },
+                )
+                SettingRow(
+                    MeowraPage.References.title(), 2, 3, onClick = onOpenReferences,
                     trailing = {
                         Symbol(
                             MiuixIcons.Symbol.Next, null,

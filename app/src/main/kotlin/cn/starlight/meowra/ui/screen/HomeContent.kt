@@ -64,6 +64,7 @@ internal fun HomeContent(
     motionActive: Boolean,
     onOpenConfigurations: () -> Unit,
     onLaunchCountClick: () -> Unit,
+    onLookupPixiv: (String) -> Unit,
     onStart: () -> Unit,
 ) {
     val style = LocalMeowraStyle.current
@@ -164,5 +165,5 @@ internal fun HomeContent(
         }
     }
 
-    HomeInstruments(colors, configurationCount, launchCount, rootAvailable, onOpenConfigurations, onLaunchCountClick)
+    HomeInstruments(colors, configurationCount, launchCount, rootAvailable, onOpenConfigurations, onLaunchCountClick, onLookupPixiv)
 }

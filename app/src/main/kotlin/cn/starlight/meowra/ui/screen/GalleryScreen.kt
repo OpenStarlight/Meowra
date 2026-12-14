@@ -35,13 +35,15 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -475,12 +477,13 @@ internal fun GalleryAlbumScreen(
             }
         }
     }
+    val albumInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize()
                 .then(if (contentBackdrop == null) Modifier else Modifier.layerBackdrop(contentBackdrop))
                 .then(if (showBackground) Modifier else Modifier.background(style.background))
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                .windowInsetsPadding(albumInsets),
         ) {
             val subtitle = when {
                 settingCover -> if (album.images.isNotEmpty()) stringResource(R.string.gallery_cover_choose_photo) else ""
@@ -633,7 +636,7 @@ internal fun GalleryAlbumScreen(
         }
         GalleryToolbarTransition(
             selecting to (if (selecting) selectedPhoto else contextPhoto),
-            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(albumInsets.only(WindowInsetsSides.Horizontal)),
             contentKey = { (multiSelect, photo) -> if (multiSelect) true else photo?.id },
         ) { (multiSelect, photo) ->
             if (multiSelect) {
@@ -713,6 +716,7 @@ internal fun GalleryAlbumScreen(
             onConfirm = submit,
             extraActionLabel = if (filtering) stringResource(R.string.gallery_search_clear) else null,
             onExtraAction = { applySearch("") },
+            bottomAligned = true,
         ) {
             val label = stringResource(R.string.gallery_search_hint)
             val keyboard = KeyboardOptions(imeAction = ImeAction.Search)

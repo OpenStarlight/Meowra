@@ -1,16 +1,12 @@
 package cn.starlight.meowra.util
 
-import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import cn.starlight.meowra.ui.GalleryImage
@@ -170,51 +166,3 @@ private fun decodeImageStream(maxSize: Int, fitHeight: Int?, fitWidth: Boolean, 
         }
     }
 }
-
-@Suppress("DEPRECATION")
-internal suspend fun saveImageToAlbum(context: Context, source: File, name: String, mime: String): Boolean =
-    withContext(Dispatchers.IO) {
-        val filename = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim()
-        if (filename.isBlank() || filename == "." || filename == ".." || !mime.startsWith("image/")) return@withContext false
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
-                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Meowra")
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }) ?: return@withContext false
-                var saved = false
-                try {
-                    val output = resolver.openOutputStream(uri) ?: return@withContext false
-                    output.use { source.inputStream().use { input -> input.copyTo(it) } }
-                    saved = resolver.update(uri, ContentValues().apply {
-                        put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    }, null, null) > 0
-                    saved
-                } finally {
-                    if (!saved) resolver.delete(uri, null, null)
-                }
-            } else {
-                val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Meowra")
-                if (!folder.isDirectory && !folder.mkdirs() && !folder.isDirectory) return@withContext false
-                var destination = File(folder, filename)
-                val base = filename.substringBeforeLast('.')
-                val extension = filename.substringAfterLast('.', "").let { if (it.isNotEmpty()) ".$it" else "" }
-                var copy = 1
-                while (!destination.createNewFile()) destination = File(folder, "$base (${copy++})$extension")
-                try {
-                    destination.outputStream().use { source.inputStream().use { input -> input.copyTo(it) } }
-                    MediaScannerConnection.scanFile(context, arrayOf(destination.path), arrayOf(mime), null)
-                    true
-                } catch (error: Exception) {
-                    destination.delete()
-                    throw error
-                }
-            }
-        } catch (error: Exception) {
-            if (error is CancellationException) throw error
-            false
-        }
-    }

@@ -17,6 +17,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.Base64
+import kotlin.time.TimeSource
 
 internal data class BrowserImage(val file: File, val name: String, val mime: String)
 
@@ -42,8 +43,12 @@ private fun pixivOriginalAddress(address: String): URI? {
         source.rawQuery?.let { "?$it" }.orEmpty())
 }
 
-private suspend fun downloadBrowserOriginal(address: URI, userAgent: String, output: File, pixivRefererFix: Boolean): String? = try {
+private suspend fun downloadBrowserOriginal(
+    address: URI, userAgent: String, output: File, pixivRefererFix: Boolean,
+    onDownloadProgress: (Float?) -> Unit,
+): String? = try {
     withTimeoutOrNull(12_000) {
+        onDownloadProgress(null)
         withContext(Dispatchers.IO) {
             val limit = 64L * 1024 * 1024
             val connection = address.toURL().openConnection() as HttpURLConnection
@@ -58,6 +63,8 @@ private suspend fun downloadBrowserOriginal(address: URI, userAgent: String, out
                 val length = connection.contentLengthLong
                 if (length == 0L || length > limit) return@withContext null
                 var copied = 0L
+                if (length > 0L) withContext(Dispatchers.Main.immediate) { onDownloadProgress(0f) }
+                var lastUpdate = TimeSource.Monotonic.markNow()
                 connection.inputStream.use { input ->
                     output.outputStream().use { file ->
                         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -68,6 +75,10 @@ private suspend fun downloadBrowserOriginal(address: URI, userAgent: String, out
                             copied += count
                             if (copied > limit) return@withContext null
                             file.write(buffer, 0, count)
+                            if (length > 0L && copied < length && lastUpdate.elapsedNow().inWholeMilliseconds >= 80) {
+                                withContext(Dispatchers.Main.immediate) { onDownloadProgress(copied.toFloat() / length) }
+                                lastUpdate = TimeSource.Monotonic.markNow()
+                            }
                         }
                     }
                 }
@@ -75,6 +86,7 @@ private suspend fun downloadBrowserOriginal(address: URI, userAgent: String, out
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(output.path, bounds)
                 bounds.outMimeType?.takeIf { it.startsWith("image/") && bounds.outWidth > 0 && bounds.outHeight > 0 }
+                    ?.also { if (length > 0L) withContext(Dispatchers.Main.immediate) { onDownloadProgress(1f) } }
             } finally {
                 connection.disconnect()
             }
@@ -86,7 +98,8 @@ private suspend fun downloadBrowserOriginal(address: URI, userAgent: String, out
 }
 
 internal suspend fun WebView.captureBrowserImage(
-    cacheDir: File, highQualitySave: Boolean, pixivRefererFix: Boolean, isCurrent: () -> Boolean,
+    cacheDir: File, highQualitySave: Boolean, pixivRefererFix: Boolean,
+    onDownloadProgress: (Float?) -> Unit, onDownloadFinished: () -> Unit, knownOriginal: String? = null, isCurrent: () -> Boolean,
 ): BrowserImage? {
     if (!isCurrent()) return null
     var archive: File? = null
@@ -169,10 +182,14 @@ internal suspend fun WebView.captureBrowserImage(
         val addresses = listOf(selected.optString(1), selected.optString(2)).filter(String::isNotBlank).distinct()
         val output = File.createTempFile("browser-", ".image", cacheDir).also { image = it }
         val original = if (highQualitySave) pixivOriginalAddress(address) else null
-        val originalMime = original?.let { downloadBrowserOriginal(it, settings.userAgentString, output, pixivRefererFix) }
+        val originalMime = if (original == null) null else try {
+            downloadBrowserOriginal(original, settings.userAgentString, output, pixivRefererFix, onDownloadProgress)
+        } finally {
+            onDownloadFinished()
+        }
         if (original != null && (!isCurrent() || selectedImage() != raw || !isCurrent())) return null
         val source = Uri.parse(if (originalMime != null) original.toString() else address)
-        val mime = originalMime ?: if (source.scheme.equals("data", true)) {
+        val mime = originalMime ?: (if (source.scheme.equals("data", true)) {
             withContext(Dispatchers.IO) {
                 val comma = address.indexOf(',')
                 if (comma <= 5) return@withContext null
@@ -189,19 +206,27 @@ internal suspend fun WebView.captureBrowserImage(
             if (addresses.isEmpty()) return null
             val snapshot = File.createTempFile("browser-", ".mhtml", cacheDir).also { archive = it }
             val finished = CompletableDeferred<String?>()
-            try {
+            val archived = try {
                 saveWebArchive(snapshot.path, false) { path ->
                     if (!finished.complete(path)) snapshot.delete()
                 }
-                if (withTimeoutOrNull(15_000) { finished.await() } == null || !isCurrent()) return null
+                withTimeoutOrNull(15_000) { finished.await() } != null
             } finally {
                 finished.cancel()
             }
+            if (!isCurrent() || (!archived && knownOriginal != address)) return null
             if (selectedImage() != raw || !isCurrent()) return null
-            withContext(Dispatchers.IO) {
+            if (archived) withContext(Dispatchers.IO) {
                 extractBrowserArchiveImage(snapshot, output, addresses)
+            } else null
+        }) ?: if (knownOriginal == address && isCurrent()) {
+            try {
+                downloadBrowserOriginal(URI(address), settings.userAgentString, output, pixivRefererFix, onDownloadProgress)
+            } finally {
+                onDownloadFinished()
             }
-        } ?: return null
+        } else null
+        if (mime == null) return null
         if (!isCurrent() || output.length() == 0L) return null
         val types = MimeTypeMap.getSingleton()
         val name = source.lastPathSegment.takeIf { source.scheme in listOf("http", "https") }.orEmpty()

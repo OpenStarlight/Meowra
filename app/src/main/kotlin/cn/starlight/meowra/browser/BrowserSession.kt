@@ -14,59 +14,91 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 
+internal sealed interface BrowserSource {
+    data class Configuration(val url: String, val imageLinkKey: String?) : BrowserSource
+    data class Pixiv(val pid: String) : BrowserSource
+}
+
 internal class BrowserSession(private val scope: CoroutineScope) {
-    class JsonRequest(val startedAt: Long, val result: Deferred<String?>)
+    class LinkRequest(val source: BrowserSource, val startedAt: Long, val result: Deferred<List<String>?>)
 
     val pages = mutableStateListOf<BrowserPage>()
     var index by mutableIntStateOf(0)
-    var pendingJson by mutableStateOf<JsonRequest?>(null)
+    var pendingLookup by mutableStateOf<LinkRequest?>(null)
         private set
     var rendererLost by mutableStateOf(false)
     var historyJob: Job? = null
     private var started = false
     private var closed = false
     private var preparedPage: BrowserPage? = null
+    private val discardedPixivOriginals = mutableSetOf<String>()
 
-    fun start(context: Context, url: String, imageLinkKey: String?, backgroundColor: Int, settings: BrowserSettings) {
+    fun start(context: Context, source: BrowserSource, backgroundColor: Int, settings: BrowserSettings) {
         if (started || closed) return
         started = true
-        load(context, url, imageLinkKey, backgroundColor, settings)
+        load(context, source, backgroundColor, settings)
     }
 
-    fun load(context: Context, url: String, imageLinkKey: String?, backgroundColor: Int, settings: BrowserSettings) {
-        if (closed || pendingJson != null) return
+    fun load(context: Context, source: BrowserSource, backgroundColor: Int, settings: BrowserSettings) {
+        if (closed || pendingLookup != null) return
         val startedAt = SystemClock.elapsedRealtime()
-        if (imageLinkKey == null) {
-            openPage(context, url, backgroundColor, settings, startedAt)
-        } else {
-            val result = scope.async(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    resolveBrowserJsonLink(
-                        url, imageLinkKey, settings.userAgent.header ?: BrowserWarmup.defaultUserAgent(context), settings.disableCache,
-                    )
-                } catch (error: Exception) {
-                    if (error is CancellationException) throw error
-                    null
-                }
-            }
-            pendingJson = JsonRequest(startedAt, result)
+        if (source is BrowserSource.Configuration && source.imageLinkKey == null) {
+            openPage(context, source.url, backgroundColor, settings, startedAt)
+            return
         }
+        val result = scope.async(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                when (source) {
+                    is BrowserSource.Configuration -> resolveBrowserJsonLink(
+                        source.url, checkNotNull(source.imageLinkKey),
+                        settings.userAgent.header ?: BrowserWarmup.defaultUserAgent(context), settings.disableCache,
+                    )?.let { listOf(it) }
+                    is BrowserSource.Pixiv -> resolvePixivOriginalLinks(source.pid, settings.userAgent.header ?: "Mozilla/5.0")
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                null
+            }
+        }
+        pendingLookup = LinkRequest(source, startedAt, result)
     }
 
     fun prepareFirstPage(context: Context, backgroundColor: Int, settings: BrowserSettings) {
-        if (!closed && pages.isEmpty() && preparedPage == null && pendingJson?.result?.isCompleted == false) {
+        val lookup = pendingLookup
+        if (!closed && pages.isEmpty() && preparedPage == null &&
+            lookup != null && lookup.source is BrowserSource.Configuration && !lookup.result.isCompleted
+        ) {
             preparedPage = BrowserPage(context, backgroundColor, settings, onRendererGone = ::onRendererGone)
         }
     }
 
-    fun finishJson(request: JsonRequest, context: Context, url: String?, backgroundColor: Int, settings: BrowserSettings) {
-        if (closed || pendingJson !== request) return
-        pendingJson = null
-        if (url == null) {
+    fun finishLookup(request: LinkRequest, context: Context, links: List<String>?, backgroundColor: Int, settings: BrowserSettings) {
+        if (closed || pendingLookup !== request) return
+        pendingLookup = null
+        if (links.isNullOrEmpty()) {
             preparedPage?.close()
             preparedPage = null
+        } else if (request.source is BrowserSource.Configuration) {
+            openPage(context, links.first(), backgroundColor, settings, request.startedAt)
         } else {
-            openPage(context, url, backgroundColor, settings, request.startedAt)
+            val visibleLinks = links.filterNot { it in discardedPixivOriginals }
+            val selected = pages.getOrNull(index)
+            val retry = selected?.takeIf { it.needsPixivRetry }
+            if (retry != null || visibleLinks != pages.map { it.pixivOriginal }) {
+                val retained = pages.filterNot { it === retry }.associateBy { it.pixivOriginal }.toMutableMap()
+                val pixivSettings = settings.copy(pixivRefererFix = true)
+                val updated = visibleLinks.map { address ->
+                    retained.remove(address) ?: BrowserPage(
+                        context, backgroundColor, pixivSettings, pixivOriginal = address, onRendererGone = ::onRendererGone,
+                    )
+                }
+                pages.clear()
+                pages.addAll(updated)
+                index = selected?.pixivOriginal?.let(visibleLinks::indexOf)?.takeIf { it >= 0 }
+                    ?: index.coerceAtMost(pages.lastIndex.coerceAtLeast(0))
+                retained.values.forEach { it.close() }
+                retry?.close()
+            }
         }
     }
 
@@ -90,6 +122,24 @@ internal class BrowserSession(private val scope: CoroutineScope) {
         historyJob?.cancel()
     }
 
+    val canDiscardCurrentPage: Boolean
+        get() = pages.getOrNull(index)?.let { pages.size > 1 || it.historySize > 1 } == true
+
+    fun discardCurrentPage(): Boolean {
+        if (closed || historyJob?.isActive == true || !canDiscardCurrentPage) return false
+        val page = pages.getOrNull(index) ?: return false
+        cancelLookup()
+        if (page.historySize > 1) return page.discardHistoryEntry()
+
+        page.pixivOriginal?.let { discardedPixivOriginals.add(it) }
+        pages.removeAt(index)
+        val followingPageExists = index in pages.indices
+        if (!followingPageExists) index = pages.lastIndex.coerceAtLeast(0)
+        pages.getOrNull(index)?.moveToHistoryBoundary(atEnd = !followingPageExists)
+        page.close()
+        return true
+    }
+
     fun jumpToPage(position: Int): Boolean {
         if (closed || position < 1) return false
         var entry = position - 1
@@ -98,7 +148,7 @@ internal class BrowserSession(private val scope: CoroutineScope) {
                 val alreadySelected = pageIndex == index && entry == page.historyIndex
                 if (!page.moveToHistoryIndex(entry)) return false
                 if (!alreadySelected) {
-                    cancelJson()
+                    if (pendingLookup?.source is BrowserSource.Configuration) cancelLookup()
                     index = pageIndex
                 }
                 return true
@@ -108,9 +158,9 @@ internal class BrowserSession(private val scope: CoroutineScope) {
         return false
     }
 
-    fun cancelJson() {
-        pendingJson?.result?.cancel()
-        pendingJson = null
+    fun cancelLookup() {
+        pendingLookup?.result?.cancel()
+        pendingLookup = null
         preparedPage?.close()
         preparedPage = null
     }
@@ -118,7 +168,7 @@ internal class BrowserSession(private val scope: CoroutineScope) {
     fun close() {
         if (closed) return
         closed = true
-        cancelJson()
+        cancelLookup()
         historyJob?.cancel()
         pages.forEach { it.close() }
         pages.clear()

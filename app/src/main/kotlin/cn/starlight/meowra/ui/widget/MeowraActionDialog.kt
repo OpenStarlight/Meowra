@@ -3,17 +3,26 @@ package cn.starlight.meowra.ui.widget
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -32,6 +41,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 
 internal val LocalActionDialogBackdrop = compositionLocalOf<Backdrop?> { null }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MeowraActionDialog(
     title: String,
@@ -43,28 +53,53 @@ internal fun MeowraActionDialog(
     destructive: Boolean = false,
     extraActionLabel: String? = null,
     onExtraAction: () -> Unit = {},
-    centered: Boolean = false,
+    bottomAligned: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val cancel = dismissLabel ?: stringResource(android.R.string.cancel)
     val appearance = LocalMeowraStyle.current.appearance
     val glass = appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     if (appearance == Appearance.Material) {
-        AlertDialog(
-            onDismissRequest = onDismiss, title = { Text(title) }, text = content,
-            dismissButton = {
-                TextButton(onDismiss, ButtonDefaults.shapes()) { Text(cancel) }
-                if (extraActionLabel != null) TextButton(onExtraAction, ButtonDefaults.shapes()) { Text(extraActionLabel) }
-            },
-            confirmButton = {
-                val scheme = MaterialTheme.colorScheme
-                Button(
-                    onConfirm, ButtonDefaults.shapes(), enabled = canConfirm,
-                    colors = if (destructive) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)
-                    else ButtonDefaults.buttonColors(),
-                ) { Text(confirmLabel) }
-            },
-        )
+        val dismissActions: @Composable () -> Unit = {
+            TextButton(onDismiss, ButtonDefaults.shapes()) { Text(cancel) }
+            if (extraActionLabel != null) TextButton(onExtraAction, ButtonDefaults.shapes()) { Text(extraActionLabel) }
+        }
+        val confirmAction: @Composable () -> Unit = {
+            val scheme = MaterialTheme.colorScheme
+            Button(
+                onConfirm, ButtonDefaults.shapes(), enabled = canConfirm,
+                colors = if (destructive) ButtonDefaults.buttonColors(containerColor = scheme.error, contentColor = scheme.onError)
+                else ButtonDefaults.buttonColors(),
+            ) { Text(confirmLabel) }
+        }
+        if (bottomAligned) {
+            ModalBottomSheet(
+                onDismissRequest = onDismiss,
+                sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
+                sheetGesturesEnabled = false,
+                dragHandle = null,
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(title, style = MaterialTheme.typography.headlineSmall)
+                    content()
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    ) {
+                        dismissActions()
+                        confirmAction()
+                    }
+                }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = onDismiss, title = { Text(title) }, text = content,
+                dismissButton = dismissActions, confirmButton = confirmAction,
+            )
+        }
     } else {
         val body: @Composable () -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -103,7 +138,7 @@ internal fun MeowraActionDialog(
                 }
             }
         }
-        val largeScreen = if (centered) true else null
+        val largeScreen = if (bottomAligned) false else null
         if (glass) {
             GlassDialog(onDismissRequest = onDismiss, show = true, backdrop = LocalActionDialogBackdrop.current,
                 title = title, largeScreen = largeScreen, content = body)

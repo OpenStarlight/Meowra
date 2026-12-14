@@ -2,6 +2,7 @@ package cn.starlight.meowra
 
 import android.app.LocaleManager
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -42,6 +43,7 @@ import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.browser.BrowserSettings
 import cn.starlight.meowra.browser.BrowserUserAgent
 import cn.starlight.meowra.browser.BrowserWarmup
+import cn.starlight.meowra.browser.extractPixivPid
 import cn.starlight.meowra.ui.BackgroundCrop
 import cn.starlight.meowra.ui.BackgroundCropRatio
 import cn.starlight.meowra.ui.BackgroundSettings
@@ -84,6 +86,15 @@ class MainActivity : ComponentActivity() {
     private val privateAlbumSession by lazy { ViewModelProvider(this)[PrivateAlbumSession::class.java] }
     private var language by mutableStateOf(AppLanguage.System)
     private var rootAvailable by mutableStateOf<Boolean?>(null)
+    private var pendingSharedPixivPid by mutableStateOf<String?>(null)
+
+    private fun receivePixivLookup(intent: Intent) {
+        if (intent.action == PixivShareActivity.ACTION_LOOKUP) {
+            intent.getStringExtra(PixivShareActivity.EXTRA_PID)
+                ?.takeIf { extractPixivPid(it) == it }
+                ?.let { pendingSharedPixivPid = it }
+        }
+    }
 
     override fun attachBaseContext(newBase: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -100,6 +111,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) receivePixivLookup(intent)
+        else pendingSharedPixivPid = savedInstanceState.getString(PixivShareActivity.EXTRA_PID)
         enableEdgeToEdge()
         val homePostcards = ViewModelProvider(this)[HomePostcardSession::class.java]
         val gallery = GalleryStore(applicationContext)
@@ -124,6 +137,7 @@ class MainActivity : ComponentActivity() {
         )
         var browserSettings by mutableStateOf(
             BrowserSettings(
+                operationGestures = preferences.getBoolean("browser_operation_gestures", false),
                 swapButtons = preferences.getBoolean("swap_browser_buttons", false),
                 disableCache = preferences.getBoolean("browser_disable_cache", false),
                 userAgent = BrowserUserAgent.entries.firstOrNull {
@@ -273,6 +287,8 @@ class MainActivity : ComponentActivity() {
                             rootAvailable = rootAvailable,
                             browserSettings = browserSettings,
                             highQualitySave = highQualitySave,
+                            sharedPixivPid = pendingSharedPixivPid,
+                            onSharedPixivLookupConsumed = { pendingSharedPixivPid = null },
                             onNavigate = { page = it },
                             onConfigurationsChange = {
                                 configurations = it
@@ -305,6 +321,7 @@ class MainActivity : ComponentActivity() {
                             onBrowserSettingsChange = {
                                 browserSettings = it
                                 preferences.edit {
+                                    putBoolean("browser_operation_gestures", it.operationGestures)
                                     putBoolean("swap_browser_buttons", it.swapButtons)
                                     putBoolean("browser_disable_cache", it.disableCache)
                                     putString("browser_user_agent_preset", it.userAgent.name)
@@ -392,6 +409,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receivePixivLookup(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(PixivShareActivity.EXTRA_PID, pendingSharedPixivPid)
     }
 
     override fun onDestroy() {

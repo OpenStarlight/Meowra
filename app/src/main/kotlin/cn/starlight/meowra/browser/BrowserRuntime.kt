@@ -23,6 +23,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
+import android.webkit.WebBackForwardList
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -64,6 +65,7 @@ internal data class BrowserSettings(
     val userAgent: BrowserUserAgent = BrowserUserAgent.System,
     val loadingIndicator: BrowserLoadingIndicator = BrowserLoadingIndicator.Timeout,
     val pixivRefererFix: Boolean = false,
+    val operationGestures: Boolean = false,
 )
 
 internal enum class BrowserLoadingIndicator(val label: Int) {
@@ -127,16 +129,21 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
     val activePage: WebView? get() = current?.view
     var onSwipe: (Int) -> Boolean = { false }
     var onSwipePreview: (Int, Float) -> Boolean = { _, _ -> false }
+    var onSwipeUp: (() -> Unit)? = null
     var onContentTap: (() -> Boolean)? = null
     private class SwipePreview(val outgoing: WebView, val incoming: WebView, val direction: Int, var progress: Float) {
         var committed = false
     }
     private var swipePreview: SwipePreview? = null
     private var previewReturn: ValueAnimator? = null
+    private var discardPage: WebView? = null
+    private var discardAnimation: ValueAnimator? = null
+    private var ignoreTouchUntilUp = false
     private var anchorX = 0f
     private var anchorY = 0f
     private var allowLeft = false
     private var allowRight = false
+    private var allowUp = false
     private var multiTouch = false
     private var trackingSwipe = false
     private var velocityTracker: VelocityTracker? = null
@@ -177,6 +184,7 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
     })
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val flingDistance = maxOf(18 * resources.displayMetrics.density, touchSlop.toFloat())
+    private val discardDistance = maxOf(48 * resources.displayMetrics.density, touchSlop.toFloat())
     private val minimumFlingVelocity = maxOf(
         ViewConfiguration.get(context).scaledMinimumFlingVelocity,
         (400 * resources.displayMetrics.density).toInt(),
@@ -185,6 +193,7 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
     fun showPage(page: BrowserPage?, previous: BrowserPage?, next: BrowserPage?) {
         if (page !== current || previous !== this.previous || next !== this.next) {
             clearSwipePreview()
+            clearDiscardPreview()
             if (page !== current) resetTap()
             val attached = listOfNotNull(current, this.previous, this.next)
             current = page
@@ -222,6 +231,7 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
         if (current === page) current = null
         if (previous === page) previous = null
         if (next === page) next = null
+        clearDiscardPreview()
         if (tapPage === page.view) resetTap()
         if (swipePreview?.let { it.incoming === page.view || it.outgoing === page.view } == true) clearSwipePreview()
     }
@@ -237,6 +247,7 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
         val resumed = attached && routeActive && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         if (!resumed) {
             clearSwipePreview()
+            clearDiscardPreview()
             resetTap()
         }
         current?.setRendering(resumed)
@@ -250,7 +261,7 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
     }
 
     private fun positionAdjacentPages() {
-        if (swipePreview != null) return
+        if (swipePreview != null || discardPage != null) return
         activePage?.translationX = 0f
         previous?.view?.translationX = -width.toFloat()
         next?.view?.translationX = width.toFloat()
@@ -335,6 +346,64 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
         }
     }
 
+    private fun clearDiscardPreview() {
+        val page = discardPage ?: return
+        discardPage = null
+        val animation = discardAnimation
+        discardAnimation = null
+        animation?.cancel()
+        page.translationY = 0f
+        positionAdjacentPages()
+    }
+
+    private fun finishDiscardPreview(commit: Boolean) {
+        val page = discardPage ?: return
+        if (discardAnimation != null) return
+        val animation = ValueAnimator.ofFloat(page.translationY, if (commit) -height.toFloat() else 0f).apply {
+            duration = if (commit) 190L else 160L
+            addUpdateListener { page.translationY = it.animatedValue as Float }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (discardAnimation !== animation) return
+                    discardAnimation = null
+                    if (commit && activePage === page && page.url == tapUrl && routeActive) onSwipeUp?.invoke()
+                    clearDiscardPreview()
+                }
+            })
+        }
+        discardAnimation = animation
+        animation.start()
+    }
+
+    private fun trackDiscard(event: MotionEvent, dx: Float, dy: Float): Boolean {
+        val page = activePage ?: return false
+        if (discardPage == null) {
+            if (!allowUp || trackingSwipe || onSwipeUp == null || -dy <= touchSlop ||
+                -dy <= abs(dx) * 1.5f || page.canScrollVertically(1)
+            ) return false
+            clearSwipePreview()
+            startTrackingSwipe(event)
+            discardPage = page
+            if (current?.historySize == 1) {
+                (next ?: previous)?.takeIf { it.canPreviewHistoryBoundary(atEnd = next == null) }
+                    ?.view?.takeIf { it.isLaidOut && it.parent === this }?.translationX = 0f
+            }
+            page.bringToFront()
+        }
+        page.translationY = -(maxOf(0f, -dy - touchSlop).coerceAtMost(height.toFloat()))
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            val upwardVelocity = velocityTracker?.run {
+                computeCurrentVelocity(1000)
+                -yVelocity
+            } ?: 0f
+            val commit = -dy >= discardDistance && -dy > abs(dx) * 1.5f &&
+                (upwardVelocity >= minimumFlingVelocity ||
+                    (-dy >= discardDistance * 2f && upwardVelocity > -minimumFlingVelocity))
+            finishDiscardPreview(commit)
+        }
+        return true
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         lifecycle.addObserver(lifecycleObserver)
@@ -363,6 +432,11 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (onContentTap == null) return super.dispatchTouchEvent(event)
         val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) ignoreTouchUntilUp = discardAnimation != null
+        if (ignoreTouchUntilUp) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) ignoreTouchUntilUp = false
+            return true
+        }
         when (action) {
             MotionEvent.ACTION_DOWN -> {
                 val rebound = if (previewReturn != null) swipePreview else null
@@ -382,6 +456,9 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
                     event.x >= width - (gestureInsets?.right?.toFloat() ?: touchSlop.toFloat())
                 allowLeft = !atSystemEdge && activePage?.canScrollHorizontally(1) == false
                 allowRight = !atSystemEdge && activePage?.canScrollHorizontally(-1) == false
+                allowUp = onSwipeUp != null && !atSystemEdge && rebound == null &&
+                    event.y < height - (gestureInsets?.bottom?.toFloat() ?: touchSlop.toFloat()) &&
+                    activePage?.canScrollVertically(1) == false
                 if (rebound != null && !atSystemEdge) {
                     stopPreviewReturn()
                     anchorX += rebound.direction * (rebound.progress * width + touchSlop)
@@ -391,45 +468,22 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
             MotionEvent.ACTION_POINTER_DOWN -> {
                 multiTouch = true
                 if (swipePreview?.committed == false) clearSwipePreview(animate = true)
+                finishDiscardPreview(commit = false)
             }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (!multiTouch && activePage === tapPage) {
                 velocityTracker?.addMovement(event)
                 val dx = event.x - anchorX
                 val dy = event.y - anchorY
-                val direction = if (dx < 0) -1 else 1
-                val travel = (abs(dx) - touchSlop).coerceAtLeast(0f)
-                val allowed = (trackingSwipe || abs(dx) > abs(dy) * 1.5f) &&
-                    (if (direction < 0) allowLeft else allowRight)
-                if (allowed && travel > 0f && (action == MotionEvent.ACTION_MOVE || trackingSwipe || swipePreview != null) &&
-                    onSwipePreview(-direction, travel)
-                ) {
-                    startTrackingSwipe(event)
-                } else if (action == MotionEvent.ACTION_MOVE && swipePreview?.committed == false) {
-                    clearSwipePreview()
-                }
-                if (action == MotionEvent.ACTION_UP && allowed && travel > 0f && width > 0) {
-                    val releaseVelocity = velocityTracker?.run {
-                        computeCurrentVelocity(1000)
-                        if (abs(xVelocity) > abs(yVelocity) * 1.5f) xVelocity * direction else 0f
-                    } ?: 0f
-                    val fling = abs(dx) >= flingDistance && releaseVelocity >= minimumFlingVelocity
-                    val pastHalf = travel >= width / 2f && releaseVelocity > -minimumFlingVelocity
-                    if (fling || pastHalf) {
-                        val preview = swipePreview?.takeIf { it.direction == -direction }
-                        preview?.committed = true
-                        if (onSwipe(-direction)) {
-                            startTrackingSwipe(event)
-                        } else {
-                            preview?.committed = false
-                        }
-                    }
-                }
+                if (!trackDiscard(event, dx, dy)) trackHorizontalSwipe(event, dx, dy)
             }
         }
         val consumed = trackingSwipe
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             if (swipePreview?.committed == false && previewReturn == null) clearSwipePreview(animate = true)
-            if (action == MotionEvent.ACTION_CANCEL) tapDownTime = -1L
+            if (action == MotionEvent.ACTION_CANCEL) {
+                tapDownTime = -1L
+                finishDiscardPreview(commit = false)
+            }
             trackingSwipe = false
             velocityTracker?.recycle()
             velocityTracker = null
@@ -440,6 +494,38 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_CANCEL) toggledTap = null
         return handled
     }
+
+    private fun trackHorizontalSwipe(event: MotionEvent, dx: Float, dy: Float) {
+        val action = event.actionMasked
+        val direction = if (dx < 0) -1 else 1
+        val travel = (abs(dx) - touchSlop).coerceAtLeast(0f)
+        val allowed = (trackingSwipe || abs(dx) > abs(dy) * 1.5f) &&
+            (if (direction < 0) allowLeft else allowRight)
+        if (allowed && travel > 0f && (action == MotionEvent.ACTION_MOVE || trackingSwipe || swipePreview != null) &&
+            onSwipePreview(-direction, travel)
+        ) {
+            startTrackingSwipe(event)
+        } else if (action == MotionEvent.ACTION_MOVE && swipePreview?.committed == false) {
+            clearSwipePreview()
+        }
+        if (action == MotionEvent.ACTION_UP && allowed && travel > 0f && width > 0) {
+            val releaseVelocity = velocityTracker?.run {
+                computeCurrentVelocity(1000)
+                if (abs(xVelocity) > abs(yVelocity) * 1.5f) xVelocity * direction else 0f
+            } ?: 0f
+            val fling = abs(dx) >= flingDistance && releaseVelocity >= minimumFlingVelocity
+            val pastHalf = travel >= width / 2f && releaseVelocity > -minimumFlingVelocity
+            if (fling || pastHalf) {
+                val preview = swipePreview?.takeIf { it.direction == -direction }
+                preview?.committed = true
+                if (onSwipe(-direction)) {
+                    startTrackingSwipe(event)
+                } else {
+                    preview?.committed = false
+                }
+            }
+        }
+    }
 }
 
 internal class BrowserPage(
@@ -448,14 +534,15 @@ internal class BrowserPage(
     settings: BrowserSettings,
     coverInitialLoad: Boolean = true,
     testMode: Boolean = false,
+    val pixivOriginal: String? = null,
     onRendererGone: (BrowserPage) -> Unit,
 ) {
-    val view = WebView(context).apply { setBackgroundColor(backgroundColor) }
     private var appliedBackgroundColor = backgroundColor
     var historyIndex by mutableIntStateOf(0)
         private set
     var historySize by mutableIntStateOf(1)
         private set
+    private val discardedHistory = mutableMapOf<Int, String?>()
     var awaitingResponseSince by mutableStateOf<Long?>(null)
         private set
     private var navigation = 0L
@@ -470,11 +557,30 @@ internal class BrowserPage(
     private val bypassCache = testMode || settings.disableCache
     private val pixivRefererFix = settings.pixivRefererFix
     private var navigationUrl: String? = null
-    private val observesNavigation = WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)
+    private val observesNavigation by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER) }
     private var awaitingNavigation: Navigation? = null
     private var legacyWaitingUrl: String? = null
+    private var pixivLoadFailed = false
+    val needsPixivRetry: Boolean
+        get() = pixivOriginal != null && (pixivLoadFailed || awaitingResponseSince != null)
+
+    private val webView = lazy(LazyThreadSafetyMode.NONE) {
+        WebView(context).also { view ->
+            view.setBackgroundColor(appliedBackgroundColor)
+            configureView(view, context, settings, coverInitialLoad, testMode, onRendererGone)
+            pixivOriginal?.let { loadIntoView(view, it, SystemClock.elapsedRealtime()) }
+        }
+    }
+    val view: WebView by webView
 
     init {
+        if (pixivOriginal == null) webView.value
+    }
+
+    private fun configureView(
+        view: WebView, context: Context, settings: BrowserSettings, coverInitialLoad: Boolean,
+        testMode: Boolean, onRendererGone: (BrowserPage) -> Unit,
+    ) {
         @SuppressWarnings("all")
         view.settings.apply {
             javaScriptEnabled = true
@@ -489,7 +595,7 @@ internal class BrowserPage(
             cacheMode = if (bypassCache) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
             settings.userAgent.header?.let { userAgentString = it }
         }
-        if (coverInitialLoad) arrivalCover = ColorDrawable(backgroundColor).also { view.foreground = it }
+        if (coverInitialLoad) arrivalCover = ColorDrawable(appliedBackgroundColor).also { view.foreground = it }
         if (observesNavigation) {
             // WebView 在主线程发出导航回调，直接处理可避免把旧回调排到新加载之后
             WebViewCompat.addNavigationListener(view, { task ->
@@ -565,6 +671,7 @@ internal class BrowserPage(
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
+                    if (pixivOriginal != null) pixivLoadFailed = true
                     finishLegacyWait(request.url.toString())
                     if (testMode && !closed.get()) {
                         Toast.makeText(context, R.string.config_test_load_failed, Toast.LENGTH_SHORT).show()
@@ -576,11 +683,15 @@ internal class BrowserPage(
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-                if (request.isForMainFrame) finishLegacyWait(request.url.toString())
+                if (request.isForMainFrame) {
+                    if (pixivOriginal != null) pixivLoadFailed = true
+                    finishLegacyWait(request.url.toString())
+                }
             }
 
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
+                if (error.url == pixivOriginal) pixivLoadFailed = true
                 finishLegacyWait(error.url)
             }
 
@@ -620,6 +731,11 @@ internal class BrowserPage(
     @MainThread
     fun load(url: String, awaitingSince: Long = SystemClock.elapsedRealtime()) {
         if (closed.get()) return
+        loadIntoView(view, url, awaitingSince)
+    }
+
+    private fun loadIntoView(view: WebView, url: String, awaitingSince: Long) {
+        pixivLoadFailed = false
         awaitingResponseSince = awaitingSince
         awaitingNavigation = null
         if (!observesNavigation) legacyWaitingUrl = url
@@ -650,18 +766,62 @@ internal class BrowserPage(
         awaitingResponseSince = null
     }
 
+    fun canMoveInHistory(direction: Int): Boolean {
+        if (closed.get()) return false
+        if (discardedHistory.isEmpty()) return view.canGoBackOrForward(direction)
+        val history = view.copyBackForwardList()
+        return visibleHistoryEntries(history).any {
+            if (direction < 0) it < history.currentIndex else it > history.currentIndex
+        }
+    }
+
     fun moveInHistory(direction: Int): Boolean {
-        if (closed.get() || !view.canGoBackOrForward(direction)) return false
-        view.goBackOrForward(direction)
+        if (closed.get()) return false
+        val offset = if (discardedHistory.isEmpty()) direction else {
+            val history = view.copyBackForwardList()
+            val visible = visibleHistoryEntries(history)
+            val target = if (direction < 0) visible.lastOrNull { it < history.currentIndex }
+            else visible.firstOrNull { it > history.currentIndex }
+            (target ?: return false) - history.currentIndex
+        }
+        if (!view.canGoBackOrForward(offset)) return false
+        view.goBackOrForward(offset)
         updateHistory()
         return true
+    }
+
+    fun discardHistoryEntry(): Boolean {
+        if (closed.get()) return false
+        val history = view.copyBackForwardList()
+        val current = history.currentIndex
+        val visible = visibleHistoryEntries(history)
+        if (current !in visible) return false
+        val destination = visible.firstOrNull { it > current } ?: visible.lastOrNull { it < current } ?: return false
+        if (!view.canGoBackOrForward(destination - current)) return false
+        discardedHistory[current] = history.getItemAtIndex(current)?.url
+        view.goBackOrForward(destination - current)
+        updateHistory()
+        return true
+    }
+
+    private fun visibleHistoryEntries(history: WebBackForwardList): List<Int> {
+        discardedHistory.entries.removeAll { (index, url) ->
+            index >= history.size || history.getItemAtIndex(index)?.url != url
+        }
+        return (0 until history.size).filterNot { it in discardedHistory }
     }
 
     private fun updateHistory() {
         if (closed.get()) return
         val history = view.copyBackForwardList()
-        historySize = history.size.coerceAtLeast(1)
-        historyIndex = history.currentIndex.coerceAtLeast(0)
+        if (discardedHistory.isEmpty()) {
+            historySize = history.size.coerceAtLeast(1)
+            historyIndex = history.currentIndex.coerceAtLeast(0)
+        } else {
+            val visible = visibleHistoryEntries(history)
+            historySize = visible.size.coerceAtLeast(1)
+            historyIndex = visible.count { it < history.currentIndex }.coerceAtMost(historySize - 1)
+        }
     }
 
     fun canPreviewHistoryBoundary(atEnd: Boolean): Boolean =
@@ -670,7 +830,7 @@ internal class BrowserPage(
     fun updateBackground(color: Int) {
         if (closed.get() || appliedBackgroundColor == color) return
         appliedBackgroundColor = color
-        view.setBackgroundColor(color)
+        if (webView.isInitialized()) view.setBackgroundColor(color)
         arrivalCover?.color = color
     }
 
@@ -717,24 +877,33 @@ internal class BrowserPage(
     fun moveToHistoryBoundary(atEnd: Boolean): Boolean {
         if (closed.get()) return false
         updateHistory()
-        val offset = (if (atEnd) historySize - 1 else 0) - historyIndex
-        return offset == 0 || moveInHistory(offset)
+        return moveToHistoryIndex(if (atEnd) historySize - 1 else 0)
     }
 
     fun moveToHistoryIndex(index: Int): Boolean {
         if (closed.get()) return false
+        val history = view.copyBackForwardList()
+        val target = if (discardedHistory.isEmpty()) {
+            index.takeIf { it in 0 until history.size.coerceAtLeast(1) }
+        } else {
+            visibleHistoryEntries(history).getOrNull(index)
+        } ?: return false
+        val offset = target - history.currentIndex.coerceAtLeast(0)
+        if (offset == 0) return true
+        if (!view.canGoBackOrForward(offset)) return false
+        view.goBackOrForward(offset)
         updateHistory()
-        if (index !in 0 until historySize) return false
-        val offset = index - historyIndex
-        return offset == 0 || moveInHistory(offset)
+        return true
     }
 
-    suspend fun captureImage(highQualitySave: Boolean, isSelected: () -> Boolean): BrowserImage? {
+    suspend fun captureImage(
+        highQualitySave: Boolean, onDownloadProgress: (Float?) -> Unit, onDownloadFinished: () -> Unit, isSelected: () -> Boolean,
+    ): BrowserImage? {
         if (closed.get()) return null
         val request = navigation
         val url = view.url ?: return null
         val host = view.parent as? BrowserHost ?: return null
-        return view.captureBrowserImage(cacheDir, highQualitySave, pixivRefererFix) {
+        return view.captureBrowserImage(cacheDir, highQualitySave, pixivRefererFix, onDownloadProgress, onDownloadFinished, pixivOriginal) {
             !closed.get() && mayReveal && arrivalCover == null && navigation == request && view.url == url &&
                 view.isAttachedToWindow && host.activePage === view && isSelected()
         }
@@ -743,6 +912,7 @@ internal class BrowserPage(
     @MainThread
     fun close(rendererGone: Boolean = false) {
         if (!closed.compareAndSet(false, true)) return
+        if (!webView.isInitialized()) return
         awaitingResponseSince = null
         awaitingNavigation = null
         legacyWaitingUrl = null

@@ -23,14 +23,21 @@ internal fun BrowserSettingsContent(
 ) {
     SettingGroup {
         SettingRow(
-            R.string.settings_swap_browser_buttons, 0, 4,
+            R.string.browser_settings_gesture_shortcuts, 0, 5,
+            iconRes = R.drawable.ic_gesture_swipe,
+            summary = stringResource(R.string.browser_settings_gesture_shortcuts_summary),
+            checked = settings.operationGestures,
+            onCheckedChange = { onSettingsChange(settings.copy(operationGestures = it)) },
+        )
+        SettingRow(
+            R.string.browser_settings_swap_buttons, 1, 5,
             iconRes = R.drawable.ic_settings_browser_swap,
-            summary = stringResource(R.string.settings_swap_browser_buttons_summary),
+            summary = stringResource(R.string.browser_settings_swap_buttons_summary),
             checked = settings.swapButtons,
             onCheckedChange = { onSettingsChange(settings.copy(swapButtons = it)) },
         )
         SettingRow(
-            R.string.browser_settings_disable_cache, 1, 4,
+            R.string.browser_settings_disable_cache, 2, 5,
             icon = MiuixIcons.Symbol.AppData,
             summary = stringResource(R.string.browser_settings_disable_cache_summary),
             checked = settings.disableCache,
@@ -39,7 +46,7 @@ internal fun BrowserSettingsContent(
         SettingCombo(
             R.string.browser_settings_user_agent,
             BrowserUserAgent.entries.map { stringResource(it.label) },
-            settings.userAgent.ordinal, 2, 4, glassBackdrop,
+            settings.userAgent.ordinal, 3, 5, glassBackdrop,
             icon = MiuixIcons.Symbol.Document,
         ) {
             onSettingsChange(settings.copy(userAgent = BrowserUserAgent.entries[it]))
@@ -47,7 +54,7 @@ internal fun BrowserSettingsContent(
         SettingCombo(
             R.string.browser_settings_loading_indicator,
             BrowserLoadingIndicator.entries.map { stringResource(it.label) },
-            settings.loadingIndicator.ordinal, 3, 4, glassBackdrop,
+            settings.loadingIndicator.ordinal, 4, 5, glassBackdrop,
             icon = MiuixIcons.Symbol.Refresh,
             summary = if (settings.loadingIndicator == BrowserLoadingIndicator.Timeout) {
                 stringResource(R.string.browser_loading_indicator_timeout_summary)

@@ -60,6 +60,7 @@ import cn.starlight.meowra.ui.widget.EditorNameField
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
 import cn.starlight.meowra.ui.widget.SettingCombo
 import cn.starlight.meowra.ui.widget.SettingGroup
+import cn.starlight.meowra.ui.widget.SettingRow
 import cn.starlight.meowra.ui.widget.SettingSlider
 import cn.starlight.meowra.ui.widget.os4TextFieldColors
 import cn.starlight.meowra.util.isDuplicateConfigurationName
@@ -77,6 +78,7 @@ import top.yukonga.miuix.kmp.glass.GlassFloatingActionButton
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.AppData
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Edit
@@ -321,6 +323,7 @@ internal data class ConfigurationEditorFields(
     val editingId: String?,
     val returnType: MutableState<ConfigurationReturnType>,
     val imageLinkKey: TextFieldState,
+    val disableCache: MutableState<Boolean>,
 ) {
     val duplicateName: Boolean get() = isDuplicateConfigurationName(name.text.toString(), configurations, editingId)
     val urlValid: Boolean get() = normalizeConfigurationUrl(url.text.toString()) != null
@@ -380,11 +383,19 @@ internal fun ConfigurationEditor(fields: ConfigurationEditorFields, active: Bool
                 },
                 selected = fields.returnType.value.ordinal,
                 index = 0,
-                count = 2,
+                count = 3,
                 glassBackdrop = LocalActionDialogBackdrop.current,
                 icon = MiuixIcons.Symbol.Document,
                 enabled = active,
                 onSelect = { fields.returnType.value = ConfigurationReturnType.entries[it] },
+            )
+            SettingRow(
+                R.string.browser_settings_disable_cache, 1, 3,
+                icon = MiuixIcons.Symbol.AppData,
+                summary = stringResource(R.string.config_disable_cache_summary),
+                checked = fields.disableCache.value,
+                enabled = active,
+                onCheckedChange = { fields.disableCache.value = it },
             )
             SettingSlider(
                 title = R.string.config_weight,
@@ -393,8 +404,8 @@ internal fun ConfigurationEditor(fields: ConfigurationEditorFields, active: Bool
                 range = 1f..100f,
                 enabled = active,
                 onChange = { fields.weight.intValue = it },
-                index = 1,
-                count = 2,
+                index = 2,
+                count = 3,
                 iconRes = R.drawable.ic_config_weight,
                 percent = false,
                 snapToInteger = true,

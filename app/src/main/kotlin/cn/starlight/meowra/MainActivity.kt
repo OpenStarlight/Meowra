@@ -49,6 +49,7 @@ import cn.starlight.meowra.ui.BackgroundCropRatio
 import cn.starlight.meowra.ui.BackgroundSettings
 import cn.starlight.meowra.ui.BackgroundSource
 import cn.starlight.meowra.ui.BottomBarSettings
+import cn.starlight.meowra.ui.GalleryProtectionScope
 import cn.starlight.meowra.ui.GallerySettings
 import cn.starlight.meowra.ui.GalleryStorageLocation
 import cn.starlight.meowra.ui.HiddenGalleryMoveResult
@@ -67,6 +68,7 @@ import cn.starlight.meowra.ui.PrivateAlbumAuthTimeout
 import cn.starlight.meowra.ui.screen.HomePostcardSession
 import cn.starlight.meowra.ui.screen.HomePostcardTheme
 import cn.starlight.meowra.ui.screen.MeowraScreen
+import cn.starlight.meowra.util.MiuiRecentsBlur
 import cn.starlight.meowra.util.PrivateAlbumAuthentication
 import cn.starlight.meowra.util.PrivateAlbumSession
 import cn.starlight.meowra.util.SystemUtil
@@ -111,6 +113,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (lastNonConfigurationInstance == null) MiuiRecentsBlur.restore(this)
         if (savedInstanceState == null) receivePixivLookup(intent)
         else pendingSharedPixivPid = savedInstanceState.getString(PixivShareActivity.EXTRA_PID)
         enableEdgeToEdge()
@@ -133,6 +136,12 @@ class MainActivity : ComponentActivity() {
         var gallerySettings by mutableStateOf(
             GallerySettings(
                 maskSensitiveContent = preferences.getBoolean("gallery_mask_sensitive_content", false),
+                protectionScope = preferences.getStringSet("gallery_protection_scope", null)?.let { saved ->
+                    GalleryProtectionScope.entries.filterTo(mutableSetOf()) { it.name in saved }
+                } ?: GallerySettings().protectionScope,
+                blockScreenCapture = preferences.getBoolean("gallery_block_screen_capture", true),
+                hideRecentsPreview = preferences.getBoolean("gallery_hide_recents_preview", false),
+                forceBlurRecentsPreview = preferences.getBoolean("gallery_force_blur_recents_preview", false),
             ),
         )
         var browserSettings by mutableStateOf(
@@ -146,7 +155,7 @@ class MainActivity : ComponentActivity() {
                 loadingIndicator = preferences.getString("browser_loading_indicator", null).let { saved ->
                     BrowserLoadingIndicator.entries.firstOrNull { it.name == saved }
                 } ?: BrowserLoadingIndicator.Timeout,
-                pixivRefererFix = preferences.getBoolean("pixiv_referer_fix", false),
+                refererFix = preferences.getBoolean("pixiv_referer_fix", false),
             ),
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && preferences.contains("language")) {
@@ -303,8 +312,19 @@ class MainActivity : ComponentActivity() {
                                 preferences.edit { putLong("browser_launch_count", launchCount) }
                             },
                             onGallerySettingsChange = {
+                                if ((gallerySettings.forceBlurRecentsPreview && !it.forceBlurRecentsPreview) ||
+                                    (gallerySettings.hideRecentsPreview && !it.hideRecentsPreview)
+                                ) {
+                                    MiuiRecentsBlur.restore(this@MainActivity)
+                                }
                                 gallerySettings = it
-                                preferences.edit { putBoolean("gallery_mask_sensitive_content", it.maskSensitiveContent) }
+                                preferences.edit {
+                                    putBoolean("gallery_mask_sensitive_content", it.maskSensitiveContent)
+                                    putStringSet("gallery_protection_scope", it.protectionScope.mapTo(mutableSetOf()) { scope -> scope.name })
+                                    putBoolean("gallery_block_screen_capture", it.blockScreenCapture)
+                                    putBoolean("gallery_hide_recents_preview", it.hideRecentsPreview)
+                                    putBoolean("gallery_force_blur_recents_preview", it.forceBlurRecentsPreview)
+                                }
                             },
                             onHiddenGalleryStorageChange = { enabled ->
                                 if (rootAvailable == true && !gallery.migrating) {
@@ -326,7 +346,7 @@ class MainActivity : ComponentActivity() {
                                     putBoolean("browser_disable_cache", it.disableCache)
                                     putString("browser_user_agent_preset", it.userAgent.name)
                                     putString("browser_loading_indicator", it.loadingIndicator.name)
-                                    putBoolean("pixiv_referer_fix", it.pixivRefererFix)
+                                    putBoolean("pixiv_referer_fix", it.refererFix)
                                 }
                             },
                             onHighQualitySaveChange = {
@@ -422,6 +442,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        MiuiRecentsBlur.restore(this)
         privateAlbumAuthentication.cancel()
         super.onDestroy()
     }

@@ -8,6 +8,20 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 internal object SystemUtil {
+    val isMiuiOrHyperOs by lazy {
+        listOf("ro.mi.os.version.name", "ro.miui.ui.version.name").any { key ->
+            runCatching {
+                val process = ProcessBuilder("/system/bin/getprop", key).start()
+                try {
+                    process.waitFor(1, TimeUnit.SECONDS) && process.exitValue() == 0 &&
+                        process.inputStream.bufferedReader().use { !it.readLine().isNullOrBlank() }
+                } finally {
+                    if (process.isAlive) process.destroyForcibly()
+                }
+            }.getOrDefault(false)
+        }
+    }
+
     private val rootCheckMutex = Mutex()
 
     @Volatile

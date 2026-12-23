@@ -96,7 +96,6 @@ import cn.starlight.meowra.browser.BrowserSettings
 import cn.starlight.meowra.browser.BrowserWarmup
 import cn.starlight.meowra.browser.copyBrowserFrame
 import cn.starlight.meowra.ui.Appearance
-import cn.starlight.meowra.ui.ConfigurationReturnType
 import cn.starlight.meowra.ui.GalleryAlbum
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.ImageConfiguration
@@ -189,7 +188,6 @@ internal fun BrowserScreen(
     val style = LocalMeowraStyle.current
     val webBackground = style.background.copy(alpha = 1f)
     val currentBackground by rememberUpdatedState(webBackground.toArgb())
-    val currentSettings by rememberUpdatedState(settings)
     val active = isRouteActive()
     val pages = session.pages
     val movingHistoryState = remember(session) { mutableStateOf(false) }
@@ -206,7 +204,7 @@ internal fun BrowserScreen(
         if (active && webViewReady) {
             withFrameNanos {}
             if (isRouteActive() && session.pendingLookup === pendingLookup) {
-                session.prepareFirstPage(context, currentBackground, currentSettings)
+                session.prepareFirstPage(context, currentBackground)
             }
         }
     }
@@ -218,7 +216,7 @@ internal fun BrowserScreen(
         if (!isRouteActive() || session.pendingLookup !== pendingLookup ||
             (pendingLookup.source is BrowserSource.Pixiv && movingHistoryState.value)
         ) return@LaunchedEffect
-        session.finishLookup(pendingLookup, context, links, currentBackground, currentSettings)
+        session.finishLookup(pendingLookup, context, links, currentBackground)
         if (links.isNullOrEmpty()) {
             val error = when (pendingLookup.source) {
                 is BrowserSource.Configuration -> R.string.browser_json_link_failed
@@ -333,11 +331,7 @@ internal fun BrowserScreen(
         if (isRouteActive() && !movingHistoryState.value && !capturingImage && galleryPage == null && session.pendingLookup == null) {
             val next = when (source) {
                 is BrowserSource.Pixiv -> source
-                is BrowserSource.Configuration -> pickConfiguration()?.let { configuration ->
-                    BrowserSource.Configuration(
-                        configuration.url, configuration.imageLinkKey.takeIf { configuration.returnType == ConfigurationReturnType.Json },
-                    )
-                }
+                is BrowserSource.Configuration -> pickConfiguration()?.browserSource
             }
             if (next != null) session.load(context, next, webBackground.toArgb(), settings)
         }

@@ -14,6 +14,7 @@ internal enum class MeowraPage(private val titleRes: Int? = null, private val fi
     ConfigurationEditor(R.string.config_create),
     BrowserSettings(R.string.browser_settings),
     GallerySettings(R.string.gallery_settings),
+    GalleryContentProtection(R.string.gallery_content_protection),
     GalleryAlbumEditor(R.string.gallery_create),
     References(fixedTitle = "引用"),
     ExtensionSettings(R.string.extension_settings);

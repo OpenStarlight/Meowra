@@ -15,12 +15,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 
 internal sealed interface BrowserSource {
-    data class Configuration(val url: String, val imageLinkKey: String?) : BrowserSource
+    data class Configuration(val url: String, val imageLinkKey: String?, val disableCache: Boolean) : BrowserSource
     data class Pixiv(val pid: String) : BrowserSource
 }
 
 internal class BrowserSession(private val scope: CoroutineScope) {
-    class LinkRequest(val source: BrowserSource, val startedAt: Long, val result: Deferred<List<String>?>)
+    class LinkRequest(
+        val source: BrowserSource, val settings: BrowserSettings, val startedAt: Long, val result: Deferred<List<String>?>,
+    )
 
     val pages = mutableStateListOf<BrowserPage>()
     var index by mutableIntStateOf(0)
@@ -42,8 +44,11 @@ internal class BrowserSession(private val scope: CoroutineScope) {
     fun load(context: Context, source: BrowserSource, backgroundColor: Int, settings: BrowserSettings) {
         if (closed || pendingLookup != null) return
         val startedAt = SystemClock.elapsedRealtime()
+        val pageSettings = if (source is BrowserSource.Configuration && source.disableCache) {
+            settings.copy(disableCache = true)
+        } else settings
         if (source is BrowserSource.Configuration && source.imageLinkKey == null) {
-            openPage(context, source.url, backgroundColor, settings, startedAt)
+            openPage(context, source.url, backgroundColor, pageSettings, startedAt)
             return
         }
         val result = scope.async(start = CoroutineStart.UNDISPATCHED) {
@@ -51,7 +56,7 @@ internal class BrowserSession(private val scope: CoroutineScope) {
                 when (source) {
                     is BrowserSource.Configuration -> resolveBrowserJsonLink(
                         source.url, checkNotNull(source.imageLinkKey),
-                        settings.userAgent.header ?: BrowserWarmup.defaultUserAgent(context), settings.disableCache,
+                        pageSettings.userAgent.header ?: BrowserWarmup.defaultUserAgent(context), pageSettings.disableCache,
                     )?.let { listOf(it) }
                     is BrowserSource.Pixiv -> resolvePixivOriginalLinks(source.pid, settings.userAgent.header ?: "Mozilla/5.0")
                 }
@@ -60,36 +65,35 @@ internal class BrowserSession(private val scope: CoroutineScope) {
                 null
             }
         }
-        pendingLookup = LinkRequest(source, startedAt, result)
+        pendingLookup = LinkRequest(source, pageSettings, startedAt, result)
     }
 
-    fun prepareFirstPage(context: Context, backgroundColor: Int, settings: BrowserSettings) {
+    fun prepareFirstPage(context: Context, backgroundColor: Int) {
         val lookup = pendingLookup
         if (!closed && pages.isEmpty() && preparedPage == null &&
             lookup != null && lookup.source is BrowserSource.Configuration && !lookup.result.isCompleted
         ) {
-            preparedPage = BrowserPage(context, backgroundColor, settings, onRendererGone = ::onRendererGone)
+            preparedPage = BrowserPage(context, backgroundColor, lookup.settings, onRendererGone = ::onRendererGone)
         }
     }
 
-    fun finishLookup(request: LinkRequest, context: Context, links: List<String>?, backgroundColor: Int, settings: BrowserSettings) {
+    fun finishLookup(request: LinkRequest, context: Context, links: List<String>?, backgroundColor: Int) {
         if (closed || pendingLookup !== request) return
         pendingLookup = null
         if (links.isNullOrEmpty()) {
             preparedPage?.close()
             preparedPage = null
         } else if (request.source is BrowserSource.Configuration) {
-            openPage(context, links.first(), backgroundColor, settings, request.startedAt)
+            openPage(context, links.first(), backgroundColor, request.settings, request.startedAt)
         } else {
             val visibleLinks = links.filterNot { it in discardedPixivOriginals }
             val selected = pages.getOrNull(index)
             val retry = selected?.takeIf { it.needsPixivRetry }
             if (retry != null || visibleLinks != pages.map { it.pixivOriginal }) {
                 val retained = pages.filterNot { it === retry }.associateBy { it.pixivOriginal }.toMutableMap()
-                val pixivSettings = settings.copy(pixivRefererFix = true)
                 val updated = visibleLinks.map { address ->
                     retained.remove(address) ?: BrowserPage(
-                        context, backgroundColor, pixivSettings, pixivOriginal = address, onRendererGone = ::onRendererGone,
+                        context, backgroundColor, request.settings, pixivOriginal = address, onRendererGone = ::onRendererGone,
                     )
                 }
                 pages.clear()

@@ -40,13 +40,14 @@ internal fun normalizeConfigurationUrl(input: String): String? = runCatching {
 
 internal fun ConfigurationState.save(
     id: String?, name: String, description: String, url: String, weight: Int,
-    returnType: ConfigurationReturnType, imageLinkKey: String,
+    returnType: ConfigurationReturnType, imageLinkKey: String, disableCache: Boolean,
 ): ConfigurationState {
     val cleanName = name.trim()
     val cleanUrl = normalizeConfigurationUrl(url) ?: return this
     if (cleanName.isBlank() || weight !in 1..100 || isDuplicateConfigurationName(cleanName, items, id)) return this
     val configuration = ImageConfiguration(
-        id ?: UUID.randomUUID().toString(), cleanName, description.trim(), cleanUrl, weight, returnType, imageLinkKey.trim(),
+        id ?: UUID.randomUUID().toString(), cleanName, description.trim(), cleanUrl, weight,
+        returnType, imageLinkKey.trim(), disableCache,
     )
     if (id == null) {
         return copy(items = items + configuration, enabledIds = if (items.isEmpty()) setOf(configuration.id) else enabledIds)
@@ -68,7 +69,7 @@ internal fun SharedPreferences.readConfigurations(): ConfigurationState = runCat
                 add(ImageConfiguration(
                     id, name, item.optString("description"), url, item.optInt("weight", 100).coerceIn(1, 100),
                     ConfigurationReturnType.entries.firstOrNull { it.name == returnType } ?: ConfigurationReturnType.Image,
-                    item.optString("imageLinkKey"),
+                    item.optString("imageLinkKey"), item.optBoolean("disableCache"),
                 ))
             }
         }
@@ -93,7 +94,8 @@ internal fun SharedPreferences.writeConfigurations(state: ConfigurationState) {
     val items = JSONArray()
     state.items.forEach {
         items.put(JSONObject().put("id", it.id).put("name", it.name).put("description", it.description)
-            .put("url", it.url).put("weight", it.weight).put("returnType", it.returnType.name).put("imageLinkKey", it.imageLinkKey))
+            .put("url", it.url).put("weight", it.weight).put("returnType", it.returnType.name)
+            .put("imageLinkKey", it.imageLinkKey).put("disableCache", it.disableCache))
     }
     val enabledIds = JSONArray()
     state.enabledIds.forEach { enabledIds.put(it) }

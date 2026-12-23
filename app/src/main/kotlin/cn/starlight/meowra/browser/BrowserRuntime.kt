@@ -64,7 +64,7 @@ internal data class BrowserSettings(
     val disableCache: Boolean = false,
     val userAgent: BrowserUserAgent = BrowserUserAgent.System,
     val loadingIndicator: BrowserLoadingIndicator = BrowserLoadingIndicator.Timeout,
-    val pixivRefererFix: Boolean = false,
+    val refererFix: Boolean = false,
     val operationGestures: Boolean = false,
 )
 
@@ -555,7 +555,8 @@ internal class BrowserPage(
     private val cacheDir = context.cacheDir
     private val closed = AtomicBoolean(false)
     private val bypassCache = testMode || settings.disableCache
-    private val pixivRefererFix = settings.pixivRefererFix
+    private val refererFix = settings.refererFix || pixivOriginal != null
+    private var loadingWithReferer = false
     private var navigationUrl: String? = null
     private val observesNavigation by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER) }
     private var awaitingNavigation: Navigation? = null
@@ -645,6 +646,7 @@ internal class BrowserPage(
                 finishLegacyWait(url)
                 updateHistory()
                 if (url == view.url || url == navigationUrl) {
+                    loadingWithReferer = false
                     mayReveal = true
                     revealWhenDrawn()
                 }
@@ -706,6 +708,19 @@ internal class BrowserPage(
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val blocked = (testMode && request.isForMainFrame && !request.isRedirect) ||
                     request.url.scheme?.lowercase() !in listOf("https", "http", "about", "data", "blob")
+                if (!blocked && !closed.get() && refererFix && !loadingWithReferer &&
+                    request.isForMainFrame && request.isRedirect && request.method == "GET"
+                ) {
+                    val target = request.url.toString()
+                    imageReferer(target)?.let { referer ->
+                        // 只接管跳到图床的这一跳，沿用原请求的计时，不再请求随机接口
+                        val since = awaitingResponseSince ?: SystemClock.elapsedRealtime()
+                        val current = navigation
+                        return view.post {
+                            if (!closed.get() && current == navigation) loadIntoView(view, target, since, referer)
+                        }
+                    }
+                }
                 if (!closed.get() && !observesNavigation && request.isForMainFrame) {
                     if (request.isRedirect && awaitingResponseSince != null) {
                         if (blocked) finishLegacyWait() else legacyWaitingUrl = request.url.toString()
@@ -734,13 +749,15 @@ internal class BrowserPage(
         loadIntoView(view, url, awaitingSince)
     }
 
-    private fun loadIntoView(view: WebView, url: String, awaitingSince: Long) {
+    private fun loadIntoView(
+        view: WebView, url: String, awaitingSince: Long, referer: String? = if (refererFix) imageReferer(url) else null,
+    ) {
         pixivLoadFailed = false
         awaitingResponseSince = awaitingSince
         awaitingNavigation = null
         if (!observesNavigation) legacyWaitingUrl = url
         navigationUrl = url
-        val referer = if (pixivRefererFix) pixivImageReferer(url) else null
+        loadingWithReferer = referer != null
         if (bypassCache || referer != null) {
             view.loadUrl(url, mutableMapOf<String, String>().apply {
                 if (bypassCache) put("Cache-Control", "no-cache, no-store")
@@ -903,7 +920,7 @@ internal class BrowserPage(
         val request = navigation
         val url = view.url ?: return null
         val host = view.parent as? BrowserHost ?: return null
-        return view.captureBrowserImage(cacheDir, highQualitySave, pixivRefererFix, onDownloadProgress, onDownloadFinished, pixivOriginal) {
+        return view.captureBrowserImage(cacheDir, highQualitySave, refererFix, onDownloadProgress, onDownloadFinished, pixivOriginal) {
             !closed.get() && mayReveal && arrivalCover == null && navigation == request && view.url == url &&
                 view.isAttachedToWindow && host.activePage === view && isSelected()
         }

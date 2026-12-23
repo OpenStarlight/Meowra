@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.activity.compose.BackHandler
@@ -88,7 +87,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -229,6 +227,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Theme
 import top.yukonga.miuix.kmp.icon.symbol.ThemeCategories
 import top.yukonga.miuix.kmp.icon.symbol.Translate
+import top.yukonga.miuix.kmp.nav.core.LocalNavTransitionScope
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.NavKey
@@ -263,12 +262,13 @@ private data object AboutRoute : NavKey
 private data object ReferencesRoute : NavKey
 private data object BrowserSettingsRoute : NavKey
 private data object GallerySettingsRoute : NavKey
+private data object GalleryContentProtectionRoute : NavKey
 private data object ExtensionSettingsRoute : NavKey
 private data object ConfigurationEditorRoute : NavKey
 private class ConfigurationTestRoute(val url: String) : NavKey {
     val contentKey = "configuration-test:${UUID.randomUUID()}"
 }
-private data class GalleryAlbumRoute(val albumId: String) : NavKey
+private data class GalleryAlbumRoute(val albumId: String, val duplicateSearch: GalleryDuplicateSearch? = null) : NavKey
 private class GalleryAlbumEditorRoute(val albumId: String?, val onCreated: ((GalleryAlbum) -> Unit)? = null) : NavKey
 private data class GalleryImageRoute(val albumId: String, val imageId: String) : NavKey
 private data class GalleryCropRoute(val albumId: String, val imageId: String?, val uri: Uri? = null, val photoEditor: Boolean = false) : NavKey
@@ -278,7 +278,7 @@ private class BrowserRoute(val source: BrowserSource, val session: BrowserSessio
 }
 
 private fun NavKey.privateAlbumAccessKey(): String? = when (this) {
-    is GalleryAlbumRoute -> "album:$albumId"
+    is GalleryAlbumRoute -> if (duplicateSearch == null) "album:$albumId" else "duplicates:$albumId"
     is GalleryAlbumEditorRoute -> albumId?.let { "editor:$it" }
     is GalleryImageRoute -> "image:$albumId:$imageId"
     is GalleryCropRoute -> "crop:$albumId:$imageId:$uri:$photoEditor"
@@ -368,6 +368,11 @@ internal fun MeowraScreen(
     val context = LocalContext.current
     val activity = LocalActivity.current
     val activityLifecycle = LocalLifecycleOwner.current.lifecycle
+    val gallerySettings = LocalGallerySettings.current
+    val checkMiui = page == MeowraPage.ExtensionSettings || gallerySettings.forceBlurRecentsPreview
+    val miui by produceState<Boolean?>(null, checkMiui) {
+        if (checkMiui) value = withContext(Dispatchers.IO) { SystemUtil.isMiuiOrHyperOs }
+    }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     @Suppress("DEPRECATION")
     val appInfo = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
@@ -407,6 +412,7 @@ internal fun MeowraScreen(
     var cropImage by rememberSaveable { mutableStateOf<String?>(null) }
     var editingConfigurationId by rememberSaveable { mutableStateOf<String?>(null) }
     var openAlbumId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showingDuplicates by rememberSaveable { mutableStateOf(false) }
     var editingAlbumId by rememberSaveable { mutableStateOf<String?>(null) }
     var albumEditorOpen by rememberSaveable { mutableStateOf(false) }
     var savingAlbum by remember { mutableStateOf(false) }
@@ -422,6 +428,7 @@ internal fun MeowraScreen(
     var imageOriginalOrientation by rememberSaveable { mutableStateOf<Int?>(null) }
     var browserUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var browserImageLinkKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var browserDisableCache by rememberSaveable { mutableStateOf(false) }
     var browserPixivPid by rememberSaveable { mutableStateOf<String?>(null) }
     var browserAboveAlbumEditor by rememberSaveable { mutableStateOf(false) }
     val browserOpen = browserUrl != null || browserPixivPid != null
@@ -481,6 +488,7 @@ internal fun MeowraScreen(
             MeowraPage.References -> navBackStackOf(MainRoute, AboutRoute, ReferencesRoute)
             MeowraPage.BrowserSettings -> navBackStackOf(MainRoute, BrowserSettingsRoute)
             MeowraPage.GallerySettings -> navBackStackOf(MainRoute, GallerySettingsRoute)
+            MeowraPage.GalleryContentProtection -> navBackStackOf(MainRoute, GallerySettingsRoute, GalleryContentProtectionRoute)
             MeowraPage.ExtensionSettings -> navBackStackOf(MainRoute, ExtensionSettingsRoute)
             MeowraPage.ConfigurationEditor -> navBackStackOf(MainRoute, ConfigurationEditorRoute)
             MeowraPage.Home, MeowraPage.Configurations, MeowraPage.Gallery, MeowraPage.Settings, MeowraPage.GalleryAlbumEditor ->
@@ -488,12 +496,13 @@ internal fun MeowraScreen(
         }.apply {
             openAlbumId?.let { albumId ->
                 add(GalleryAlbumRoute(albumId))
+                if (showingDuplicates) add(GalleryAlbumRoute(albumId, GalleryDuplicateSearch()))
                 galleryImageAnchorId?.let { add(GalleryImageRoute(albumId, it)) }
                 if (coverCropImageId != null || coverCropUri != null) add(GalleryCropRoute(albumId, coverCropImageId, coverCropUri))
                 editingPhotoId?.let { add(GalleryCropRoute(albumId, it, photoEditor = true)) }
             }
             val source = browserPixivPid?.let { BrowserSource.Pixiv(it) }
-                ?: browserUrl?.let { BrowserSource.Configuration(it, browserImageLinkKey) }
+                ?: browserUrl?.let { BrowserSource.Configuration(it, browserImageLinkKey, browserDisableCache) }
             if (albumEditorOpen && browserAboveAlbumEditor) add(GalleryAlbumEditorRoute(editingAlbumId))
             source?.let {
                 val route = BrowserRoute(it, BrowserSession(scope))
@@ -513,7 +522,7 @@ internal fun MeowraScreen(
         MeowraPage.ConfigurationEditor -> MeowraPage.Configurations.ordinal
         MeowraPage.GalleryAlbumEditor -> MeowraPage.Gallery.ordinal
         MeowraPage.Theme, MeowraPage.About, MeowraPage.References, MeowraPage.BrowserSettings,
-        MeowraPage.GallerySettings, MeowraPage.ExtensionSettings -> MeowraPage.Settings.ordinal
+        MeowraPage.GallerySettings, MeowraPage.GalleryContentProtection, MeowraPage.ExtensionSettings -> MeowraPage.Settings.ordinal
         else -> if (openAlbumId != null) MeowraPage.Gallery.ordinal else page.ordinal
     }) { MeowraMainPages.size }
     val openAlbumEditor: (String?, ((GalleryAlbum) -> Unit)?) -> Unit = { albumId, onCreated ->
@@ -597,12 +606,18 @@ internal fun MeowraScreen(
             MeowraPage.References -> ReferencesRoute
             MeowraPage.BrowserSettings -> BrowserSettingsRoute
             MeowraPage.GallerySettings -> GallerySettingsRoute
+            MeowraPage.GalleryContentProtection -> GalleryContentProtectionRoute
             MeowraPage.ExtensionSettings -> ExtensionSettingsRoute
             MeowraPage.ConfigurationEditor -> ConfigurationEditorRoute
             MeowraPage.Home, MeowraPage.Configurations, MeowraPage.Gallery, MeowraPage.Settings, MeowraPage.GalleryAlbumEditor -> null
         }
         val currentRoute = stack.lastOrNull()
-        if (route != null && currentRoute == (if (route == ReferencesRoute) AboutRoute else MainRoute)) {
+        val parent = when (route) {
+            ReferencesRoute -> AboutRoute
+            GalleryContentProtectionRoute -> GallerySettingsRoute
+            else -> MainRoute
+        }
+        if (route != null && currentRoute == parent) {
             stack.add(route)
             onNavigate(destination)
         } else if (route == null && currentRoute != null && currentRoute != MainRoute && currentRoute !is CropRoute && currentRoute !is GalleryCropRoute) {
@@ -611,7 +626,7 @@ internal fun MeowraScreen(
         }
         selectTab(when (destination) {
             MeowraPage.Theme, MeowraPage.About, MeowraPage.References, MeowraPage.BrowserSettings,
-            MeowraPage.GallerySettings, MeowraPage.ExtensionSettings -> MeowraPage.Settings.ordinal
+            MeowraPage.GallerySettings, MeowraPage.GalleryContentProtection, MeowraPage.ExtensionSettings -> MeowraPage.Settings.ordinal
             MeowraPage.ConfigurationEditor -> pager.currentPage
             MeowraPage.GalleryAlbumEditor -> MeowraPage.Gallery.ordinal
             else -> destination.ordinal
@@ -620,8 +635,10 @@ internal fun MeowraScreen(
     fun rememberBrowserRoute() {
         val index = stack.indexOfLast { it is BrowserRoute }
         val source = (stack.getOrNull(index) as? BrowserRoute)?.source
-        browserUrl = (source as? BrowserSource.Configuration)?.url
-        browserImageLinkKey = (source as? BrowserSource.Configuration)?.imageLinkKey
+        val configuration = source as? BrowserSource.Configuration
+        browserUrl = configuration?.url
+        browserImageLinkKey = configuration?.imageLinkKey
+        browserDisableCache = configuration?.disableCache == true
         browserPixivPid = (source as? BrowserSource.Pixiv)?.pid
         browserAboveAlbumEditor = index >= 0 && stack.take(index).any { it is GalleryAlbumEditorRoute }
     }
@@ -676,7 +693,7 @@ internal fun MeowraScreen(
                 restoreOrientation?.let { activity?.requestedOrientation = it }
             }
             is GalleryAlbumRoute -> {
-                openAlbumId = null
+                if (route.duplicateSearch != null) showingDuplicates = false else openAlbumId = null
                 galleryImageAnchorId = null
                 editedImageToShow = null
                 stack.removeAt(stack.lastIndex)
@@ -685,6 +702,10 @@ internal fun MeowraScreen(
             ReferencesRoute -> {
                 stack.removeAt(stack.lastIndex)
                 onNavigate(MeowraPage.About)
+            }
+            GalleryContentProtectionRoute -> {
+                stack.removeAt(stack.lastIndex)
+                onNavigate(MeowraPage.GallerySettings)
             }
             else -> navigate(MeowraPage.Settings)
         }
@@ -729,6 +750,7 @@ internal fun MeowraScreen(
                     weight = rememberSaveable { mutableIntStateOf(configuration?.weight ?: 100) },
                     returnType = rememberSaveable { mutableStateOf(configuration?.returnType ?: ConfigurationReturnType.Image) },
                     imageLinkKey = rememberTextFieldState(initialText = configuration?.imageLinkKey.orEmpty()),
+                    disableCache = rememberSaveable { mutableStateOf(configuration?.disableCache == true) },
                     configurations = configurations.items,
                     editingId = editorId,
                 )
@@ -862,12 +884,7 @@ internal fun MeowraScreen(
                                         navigate(MeowraPage.ConfigurationEditor)
                                     } else navigate(MeowraPage.Configurations)
                                 } else {
-                                    openBrowser(
-                                        BrowserSource.Configuration(
-                                            initialConfiguration.url,
-                                            initialConfiguration.imageLinkKey.takeIf { initialConfiguration.returnType == ConfigurationReturnType.Json },
-                                        ),
-                                    )
+                                    openBrowser(initialConfiguration.browserSource)
                                 }
                             }
                         },
@@ -949,6 +966,7 @@ internal fun MeowraScreen(
                         gallery, glassBackdrop = if (glassUi) backdrop else null, scope = scope,
                         hiddenStorage = hiddenGalleryStorage, storageBusy = galleryStorageBusy,
                         privateAlbumAuthTimeout = privateAlbumAuthTimeout,
+                        onOpenContentProtection = { navigate(MeowraPage.GalleryContentProtection) },
                         onPrivateAlbumAuthTimeoutChange = { timeout ->
                             if (timeout != privateAlbumAuthTimeout && stack.lastOrNull() == GallerySettingsRoute) {
                                 authenticatePrivateAlbum(authTimeoutTitle) { success ->
@@ -958,11 +976,12 @@ internal fun MeowraScreen(
                         },
                         onSettingsChange = onGallerySettingsChange,
                     )
+                    MeowraPage.GalleryContentProtection -> GalleryContentProtectionSettings(onGallerySettingsChange)
                     MeowraPage.ExtensionSettings -> ExtensionSettingsContent(
-                        rootAvailable, hiddenGalleryStorage, galleryStorageBusy,
-                        highQualitySave, browserSettings.pixivRefererFix,
-                        onHiddenGalleryStorageChange, onHighQualitySaveChange,
-                        onPixivRefererFixChange = { onBrowserSettingsChange(browserSettings.copy(pixivRefererFix = it)) },
+                        rootAvailable, miui, hiddenGalleryStorage, galleryStorageBusy,
+                        highQualitySave, browserSettings.refererFix,
+                        onHiddenGalleryStorageChange, onGallerySettingsChange, onHighQualitySaveChange,
+                        onRefererFixChange = { onBrowserSettingsChange(browserSettings.copy(refererFix = it)) },
                     )
                     MeowraPage.Settings -> {
                         SettingGroup {
@@ -1157,7 +1176,7 @@ internal fun MeowraScreen(
                                         iconRes = R.drawable.ic_background_blur_on,
                                         summary = stringResource(when {
                                             !supportsEffects -> R.string.bottom_bar_effects_support
-                                            material -> R.string.top_bar_blur_summary
+                                            material && bottomBar.floating -> R.string.top_bar_blur_summary
                                             else -> R.string.bottom_bar_blur_summary
                                         }),
                                         onCheckedChange = { onBottomBarChange(bottomBar.copy(blur = it)) },
@@ -1405,6 +1424,7 @@ internal fun MeowraScreen(
                                 editorId, editorFields.name.text.toString(),
                                 editorFields.description.text.toString(), editorFields.url.text.toString(),
                                 editorFields.weight.intValue, editorFields.returnType.value, editorFields.imageLinkKey.text.toString(),
+                                editorFields.disableCache.value,
                             )
                             if (saved != configurations) onConfigurationsChange(saved)
                             navigate(MeowraMainPages[pager.currentPage])
@@ -1726,9 +1746,23 @@ internal fun MeowraScreen(
             }
         }
     })
+    val canBlurRecents = miui == true && rootAvailable == true
+    val protection = remember(activity, activityLifecycle, gallerySettings, canBlurRecents) {
+        activity?.let { GalleryWindowProtection(it, activityLifecycle, gallerySettings, canBlurRecents) }
+    }
     val showAlbumAccess by rememberUpdatedState<@Composable (NavKey, GalleryAlbum?, () -> Unit, @Composable (GalleryAlbum) -> Unit) -> Unit>(
         { route, album, close, content ->
             val active = stack.lastOrNull() == route
+            if (protection != null && route !is GalleryAlbumEditorRoute && album != null && gallerySettings.protects(album)) {
+                val transition = LocalNavTransitionScope.current
+                val visible by remember(transition) { derivedStateOf { transition.relativeDepth < 1f } }
+                if (visible) {
+                    DisposableEffect(protection) {
+                        protection.enter()
+                        onDispose { protection.leave() }
+                    }
+                }
+            }
             val albumPageState = rememberSaveableStateHolder()
             LaunchedEffect(active, gallery.loaded, album == null) {
                 if (active && gallery.loaded && album == null) close()
@@ -1748,25 +1782,6 @@ internal fun MeowraScreen(
             }
         },
     )
-    val protectedGalleryVisible = stack.any { route ->
-        val albumId = when (route) {
-            is GalleryAlbumRoute -> route.albumId
-            is GalleryAlbumEditorRoute -> route.albumId
-            is GalleryImageRoute -> route.albumId
-            is GalleryCropRoute -> route.albumId
-            else -> null
-        }
-        albumId != null && gallery.albums.any { it.id == albumId && it.isPrivate }
-    }
-    val window = activity?.window
-    if (protectedGalleryVisible) {
-        SideEffect { window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE) }
-    } else {
-        LaunchedEffect(window) {
-            delay(500.milliseconds)
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
     val content: @Composable () -> Unit = {
         NavDisplay(
             backStack = stack,
@@ -1787,6 +1802,9 @@ internal fun MeowraScreen(
             }
             entry<GallerySettingsRoute>(contentKey = { "gallery-settings" }, swipeDismiss = swipeDismiss) {
                 subpageEntry(MeowraPage.GallerySettings, it)
+            }
+            entry<GalleryContentProtectionRoute>(contentKey = { "gallery-content-protection" }, swipeDismiss = swipeDismiss) {
+                subpageEntry(MeowraPage.GalleryContentProtection, it)
             }
             entry<ExtensionSettingsRoute>(contentKey = { "extension-settings" }, swipeDismiss = swipeDismiss) {
                 subpageEntry(MeowraPage.ExtensionSettings, it)
@@ -1810,7 +1828,7 @@ internal fun MeowraScreen(
                 BackHandler(enabled = !usePredictiveBack && stack.lastOrNull() == route, onBack = close)
                 ConfigurationTestScreen(route.url, browserSettings, close)
             }
-            entry<GalleryAlbumRoute>(contentKey = { "gallery-album:${it.albumId}" }, swipeDismiss = swipeDismiss) { route ->
+            entry<GalleryAlbumRoute>(contentKey = { "gallery-${it.privateAlbumAccessKey()}" }, swipeDismiss = swipeDismiss) { route ->
                 val close = { if (stack.lastOrNull() == route) onBack() }
                 BackHandler(enabled = !usePredictiveBack && stack.lastOrNull() == route, onBack = close)
                 val album = gallery.albums.firstOrNull { it.id == route.albumId }
@@ -1819,6 +1837,15 @@ internal fun MeowraScreen(
                         gallery, album, close, floatingBarBottom,
                         showBackground = hasArtwork, artworkBackdrop = artworkBackdrop,
                         active = stack.lastOrNull() == route,
+                        duplicateSearch = route.duplicateSearch,
+                        onFindDuplicates = {
+                            if (stack.lastOrNull() == route) {
+                                val results = GalleryAlbumRoute(album.id, GalleryDuplicateSearch())
+                                grantPrivateAlbumRoute(results)
+                                showingDuplicates = true
+                                stack.add(results)
+                            }
+                        },
                         canUseAlbum = { stack.lastOrNull() == route && canViewAlbum(album, route) },
                         authorizeReorder = {
                             if (album.isPrivate && timeoutMillis == 0L) {
@@ -1886,6 +1913,7 @@ internal fun MeowraScreen(
                 showAlbumAccess(route, album, close) { album ->
                     GalleryImageScreen(
                         gallery, route.albumId, album.images, route.imageId, randomBrowse = album.randomBrowse,
+                        duplicateSearch = (stack.lastOrNull { it is GalleryAlbumRoute } as? GalleryAlbumRoute)?.duplicateSearch,
                         authorizeAlbum = ::authorizeAlbum,
                         canUseAlbum = { stack.lastOrNull() == route && canViewAlbum(album, route) },
                         authorizeOperation = { action ->

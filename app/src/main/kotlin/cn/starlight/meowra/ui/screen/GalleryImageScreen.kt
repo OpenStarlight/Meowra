@@ -117,6 +117,7 @@ internal fun GalleryImageScreen(
     images: List<GalleryImage>,
     initialImageId: String,
     randomBrowse: Boolean,
+    duplicateSearch: GalleryDuplicateSearch?,
     authorizeAlbum: (GalleryAlbum, () -> Unit) -> Unit,
     authorizeOperation: (() -> Unit) -> Unit,
     canUseAlbum: () -> Boolean,
@@ -129,18 +130,27 @@ internal fun GalleryImageScreen(
     onEdit: (GalleryImage) -> Unit,
     onBack: () -> Unit,
 ) {
-    val initialOrder = rememberSaveable(albumId, initialImageId) {
-        val ids = images.map { it.id }
+    var initialOrder by rememberSaveable(albumId, initialImageId) {
+        val ids = if (duplicateSearch == null) images.map { it.id } else {
+            duplicateSearch.groups(images.associateBy { it.id }).flatten().map { it.id }
+        }
         val anchor = ids.indexOf(initialImageId)
-        ArrayList(
-            if (randomBrowse && anchor >= 0) {
-                ids.subList(0, anchor).shuffled() + ids[anchor] + ids.subList(anchor + 1, ids.size).shuffled()
-            } else ids,
-        )
+        val order = if (duplicateSearch != null && anchor < 0) {
+            ids + initialImageId
+        } else if (duplicateSearch == null && randomBrowse && anchor >= 0) {
+            ids.subList(0, anchor).shuffled() + ids[anchor] + ids.subList(anchor + 1, ids.size).shuffled()
+        } else {
+            ids
+        }
+        mutableStateOf(ArrayList(order))
     }
-    val pages = remember(images, initialOrder) {
+    val pages = remember(images, initialOrder, duplicateSearch) {
         val remaining = images.associateByTo(LinkedHashMap()) { it.id }
-        initialOrder.mapNotNull(remaining::remove) + remaining.values
+        val ordered = initialOrder.mapNotNull(remaining::remove)
+        if (duplicateSearch != null) ordered else ordered + remaining.values
+    }
+    LaunchedEffect(active, pages.isEmpty()) {
+        if (active && pages.isEmpty()) onBack()
     }
     val pager = rememberPagerState(initialPage = pages.indexOfFirst { it.id == initialImageId }.coerceAtLeast(0)) { pages.size }
     val image = pages.getOrNull(pager.settledPage) ?: pages.lastOrNull() ?: return
@@ -149,6 +159,10 @@ internal fun GalleryImageScreen(
     val editedImageShown by rememberUpdatedState(onEditedImageShown)
     LaunchedEffect(active, editedImageId, editedPage) {
         if (active && editedPage != null) {
+            if (duplicateSearch != null && editedPage < 0 && editedImageId != null && images.any { it.id == editedImageId }) {
+                initialOrder = ArrayList(initialOrder).apply { add(editedImageId) }
+                return@LaunchedEffect
+            }
             if (editedPage >= 0) pager.scrollToPage(editedPage)
             editedImageShown()
         }

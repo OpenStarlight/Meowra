@@ -2,6 +2,8 @@ package cn.starlight.meowra.ui.widget
 
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.BottomBarSettings
+import cn.starlight.meowra.ui.LocalBackgroundCardAlpha
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.MeowraMainPages
 import top.yukonga.miuix.kmp.basic.NavigationBar
@@ -78,7 +81,7 @@ import top.yukonga.miuix.kmp.material.GlassMaterials
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import kotlin.math.abs
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import kotlin.math.roundToInt
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -118,19 +121,15 @@ internal fun MeowraBottomBar(
     val inset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
     val supportsEffects = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null && isRuntimeShaderSupported()
     val glass = supportsEffects && settings.glass
-    val blur = supportsEffects && settings.blur && !material
     val floating = settings.floating
+    val blur = supportsEffects && settings.blur && (!material || !floating)
     val nativeOs4 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && style.appearance == Appearance.MiuixGlass && !glass
     val nativeFloating = floating && nativeOs4
+    val activeIndex = requestedIndex ?: selectedIndex
     val surface = if (material) {
         MaterialTheme.colorScheme.surfaceContainerHighest
     } else {
         MiuixTheme.colorScheme.surfaceContainer
-    }
-    val barSurface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null && blur) {
-        Modifier.barBlur(backdrop, surface, ProgressiveBlur.Bottom)
-    } else {
-        Modifier.background(surface)
     }
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
         if (floating && (!material || glass) && !nativeFloating) {
@@ -172,7 +171,7 @@ internal fun MeowraBottomBar(
                 if (nativeFloating) {
                     GlassNavigationBar(
                         items = items,
-                        selectedIndex = requestedIndex ?: selectedIndex,
+                        selectedIndex = activeIndex,
                         onSelect = onSelect,
                         backdrop = blurSource ?: backdrop,
                         modifier = Modifier.fillMaxWidth(),
@@ -189,7 +188,7 @@ internal fun MeowraBottomBar(
                     MiuixTheme(colors = MiuixTheme.colorScheme, textStyles = textStyles.copy(footnote2 = labelStyle)) {
                         GlassNavigationBar(
                             items = items,
-                            selectedIndex = (if (nativeOs4) requestedIndex else null) ?: selectedIndex,
+                            selectedIndex = if (material || nativeOs4) activeIndex else selectedIndex,
                             onSelect = onSelect,
                             backdrop = blurSource ?: backdrop,
                             modifier = Modifier.fillMaxWidth().windowInsetsPadding(inset),
@@ -223,6 +222,20 @@ internal fun MeowraBottomBar(
             ) {
                 val baseWidth = minOf(maxWidth, 52.dp * labels.size + 16.dp + 4.dp * labels.lastIndex)
                 val labelSpace = minOf(labelWidth + 8.dp, (maxWidth - baseWidth).coerceAtLeast(0.dp))
+                // 点击时直接在起点和终点间分配标签宽度，横滑时跟随页面
+                val labelEdges = List(labels.lastIndex) { index ->
+                    animateFloatAsState(
+                        targetValue = if (index < activeIndex) 0f else 1f,
+                        animationSpec = if (requestedIndex == null) snap() else PagerNavigationSpringSpec,
+                        visibilityThreshold = 0.001f,
+                    )
+                }
+                fun labelOffset(index: Int): Float = when {
+                    index == 0 -> 0f
+                    index == labels.size -> 1f
+                    requestedIndex == null -> (index - pageProgress()).coerceIn(0f, 1f)
+                    else -> labelEdges[index - 1].value.coerceIn(0f, 1f)
+                }
                 Row(
                     Modifier.width(baseWidth + labelSpace)
                         .shadow(6.dp, CircleShape, clip = false)
@@ -232,9 +245,8 @@ internal fun MeowraBottomBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     icons.forEachIndexed { index, icon ->
-                        val selected = index == selectedIndex
                         val expansion: () -> Float = {
-                            (1f - abs(pageProgress() - index)).coerceIn(0f, 1f)
+                            (labelOffset(index + 1) - labelOffset(index)).coerceIn(0f, 1f)
                         }
                         Row(
                             Modifier.height(48.dp)
@@ -243,16 +255,15 @@ internal fun MeowraBottomBar(
                                         labels.lastIndex * 4.dp.roundToPx()).coerceAtLeast(0)
                                     val extra = minOf(labelSpace.roundToPx(), available)
                                     val base = available - extra
-                                    val progress = pageProgress().coerceIn(0f, labels.lastIndex.toFloat())
-                                    val before = ((index - progress).coerceIn(0f, 1f) * extra).roundToInt()
-                                    val after = ((index + 1 - progress).coerceIn(0f, 1f) * extra).roundToInt()
+                                    val before = (labelOffset(index) * extra).roundToInt()
+                                    val after = (labelOffset(index + 1) * extra).roundToInt()
                                     val width = (base / labels.size + (if (index < base % labels.size) 1 else 0) + after - before)
                                         .coerceIn(constraints.minWidth, constraints.maxWidth)
                                     val item = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
                                     layout(item.width, item.height) { item.placeRelative(0, 0) }
                                 }
                                 .clip(CircleShape).drawBehind { drawRect(palette.primary.copy(alpha = expansion())) }
-                                .selectable(selected, role = Role.Tab, onClick = { onSelect(index) })
+                                .selectable(index == activeIndex, role = Role.Tab, onClick = { onSelect(index) })
                                 .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -277,12 +288,17 @@ internal fun MeowraBottomBar(
                 }
             }
         } else {
+            val barSurface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null && blur) {
+                Modifier.barBlur(backdrop, surface, ProgressiveBlur.Bottom)
+            } else {
+                Modifier.background(if (material) surface.copy(alpha = LocalBackgroundCardAlpha.current) else surface)
+            }
             Box(Modifier.fillMaxWidth().then(barSurface).windowInsetsPadding(inset)) {
                 if (material) {
                     ShortNavigationBar(containerColor = Color.Transparent, windowInsets = WindowInsets(0, 0, 0, 0)) {
                         icons.forEachIndexed { index, icon ->
                             ShortNavigationBarItem(
-                                selected = selectedIndex == index,
+                                selected = activeIndex == index,
                                 onClick = { onSelect(index) },
                                 icon = { Icon(icon, contentDescription = null) },
                                 label = { Text(labels[index], fontWeight = FontWeight.Normal) },

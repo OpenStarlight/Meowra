@@ -23,8 +23,8 @@ android {
         applicationId = "cn.starlight.meowra"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10006
-        versionName = "1.4.0"
+        versionCode = 10007
+        versionName = "1.5.0"
     }
 
     buildTypes {

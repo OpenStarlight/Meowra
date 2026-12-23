@@ -44,6 +44,7 @@
     <string name="config_return_type_image">Image</string>
     <string name="config_return_type_json">JSON</string>
     <string name="config_image_link_key">Image Link Key (Optional)</string>
+    <string name="config_disable_cache_summary">Bypass the cache for this configuration. When off, use the browser setting.</string>
     <string name="config_weight">Weight</string>
     <string name="config_weight_summary">When multiple configurations are enabled, those with higher are more likely to
         be picked
@@ -74,6 +75,21 @@
     <string name="gallery_create">New album</string>
     <string name="gallery_name">Album name</string>
     <string name="gallery_edit">Edit album</string>
+    <string name="gallery_find_duplicates">Find duplicates</string>
+    <string name="gallery_duplicate_photos">Duplicate photos</string>
+    <string name="gallery_duplicates_scanning">Checking all photos in this album…</string>
+    <string name="gallery_duplicates_none">No duplicate photos found</string>
+    <string name="gallery_duplicates_incomplete">No duplicates found in the photos checked</string>
+    <string name="gallery_duplicates_failed">Could not check this album for duplicates</string>
+    <string name="gallery_duplicate_group">Group %1$d · %2$d photos</string>
+    <plurals name="gallery_duplicate_groups">
+        <item quantity="one">%1$d group · %2$d photos</item>
+        <item quantity="other">%1$d groups · %2$d photos</item>
+    </plurals>
+    <plurals name="gallery_duplicates_skipped">
+        <item quantity="one">Skipped %d unreadable photo</item>
+        <item quantity="other">Skipped %d unreadable photos</item>
+    </plurals>
     <string name="gallery_album_export">Export album</string>
     <string name="gallery_album_exporting">Exporting album…</string>
     <string name="gallery_album_exported">Album exported as ZIP</string>
@@ -166,20 +182,37 @@
     <string name="settings_about">About</string>
     <string name="settings_about_summary">App and developer information</string>
     <string name="gallery_settings">Gallery Settings</string>
-    <string name="gallery_settings_summary">Customize the gallery features configuration</string>
+    <string name="gallery_settings_summary">Manage gallery privacy and storage</string>
     <string name="extension_settings">Extensions</string>
     <string name="extension_settings_summary">Some fun experimental features that may be unstable</string>
     <string name="extension_high_quality_save">High Quality Saving</string>
     <string name="extension_high_quality_save_summary">"Try to download a high quality original image if link supports\n
         "
     </string>
-    <string name="extension_pixiv_referer_fix">Pixiv Referer Fix</string>
-    <string name="extension_pixiv_referer_fix_summary">Edit Referer when visiting official Pixiv image host</string>
+    <string name="extension_referer_fix">Referer Fix</string>
+    <string name="extension_referer_fix_summary">Set the Referer header for selected image hosts</string>
     <string name="gallery_hidden_storage">Hidden Gallery Storage</string>
     <string name="gallery_hidden_storage_location">Hidden Storage</string>
     <string name="gallery_hidden_storage_summary">Store the gallery in a place that requires Root permission to access</string>
+    <string name="extension_force_blur_recents_preview">Force Blur in Recents</string>
+    <string name="extension_force_blur_recents_preview_summary">Blur previews in Recents instead of hiding them. Turn on Hide Previews in Recents first.</string>
+    <string name="extension_force_blur_recents_preview_failed">Could not change preview blur in Recents. Check your system settings.</string>
     <string name="gallery_settings_mask_sensitive">Mask Sensitive Content</string>
     <string name="gallery_settings_mask_sensitive_summary">Blur covers of sensitive albums and thumbnails of sensitive photos</string>
+    <string name="gallery_content_protection">System Content Protection</string>
+    <string name="gallery_content_protection_summary">Limit screenshots, screen recording, and Recents previews by album type</string>
+    <string name="gallery_protection_scope">Apply to</string>
+    <string name="gallery_protection_none">None</string>
+    <string name="gallery_album_regular">Regular Album</string>
+    <string name="gallery_block_screen_capture">Block Screenshots and Screen Recording</string>
+    <string name="gallery_block_screen_capture_summary">Protect selected albums and their photos from capture</string>
+    <string name="gallery_hide_recents_preview">Hide Previews in Recents</string>
+    <string name="gallery_hide_recents_preview_summary">Hide selected albums and their photos in the recent apps view</string>
+    <string name="gallery_hide_recents_preview_legacy">Try to hide album previews when leaving the app</string>
+    <string name="gallery_blur_recents_preview">Blur Previews in Recents</string>
+    <string name="gallery_blur_recents_preview_summary">Open system settings to blur previews for the entire app</string>
+    <string name="gallery_blur_recents_preview_unavailable">This feature requires MIUI or HyperOS system!</string>
+    <string name="gallery_blur_recents_preview_failed">Could not open the system preview blur settings</string>
     <string name="gallery_private_album_auth_timeout">Authentication Timeout</string>
     <string name="gallery_private_album_auth_timeout_summary">Choose how long before authentication is required again</string>
     <string name="gallery_private_album_auth_timeout_immediately">Immediately</string>

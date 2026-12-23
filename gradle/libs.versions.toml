@@ -1,13 +1,13 @@
 [versions]
 agp = "9.5.3"
 kotlin = "2.5.0"
-activity = "1.13.0"
+activity = "1.13.1"
 biometric = "1.4.0"
-compose = "1.14.0-alpha01"
+compose = "1.14.0-alpha03"
 exifinterface = "1.4.2"
-material3 = "1.6.0-alpha01"
+material3 = "1.6.0-alpha03"
 material-color-utilities = "6.1.0"
-miuix = "0.9.5-rc04"
+miuix = "0.9.5-rc06"
 webkit = "1.18.0"
 
 [libraries]

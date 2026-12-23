@@ -102,6 +102,8 @@ internal enum class GalleryStorageLocation { App, Storage, Hidden }
 
 internal data class GalleryTransferResult(val transferred: Int, val skipped: Int, val cleanupPending: Boolean = false)
 
+internal data class GalleryDuplicates(val groups: List<List<String>>, val unreadable: Int)
+
 internal enum class HiddenGalleryMoveResult { Completed, CleanupPending, Failed }
 
 internal enum class GalleryAlbumChangeResult { Completed, CleanupPending, Failed }
@@ -459,6 +461,68 @@ internal class GalleryStore(context: Context) {
         val file = galleryChild(imageDirectory, source.file.name)
         if (file != source.file) return@access false
         copyImageToDocument(application, source, destination)
+    }
+
+    suspend fun findDuplicates(albumId: String): GalleryDuplicates? = access(null, readOnly = true) {
+        val images = albums.find { it.id == albumId }?.images ?: return@access null
+        val caller = currentCoroutineContext()
+        val hidden = storageLocation == GalleryStorageLocation.Hidden
+        // 加密分块可能不同，只对全为明文的本地相册按文件大小预筛
+        val candidates = if (hidden || images.any { it.encrypted }) images else {
+            val sizes = images.associateWith {
+                caller.ensureActive()
+                it.file.length()
+            }
+            val counts = sizes.values.groupingBy { it }.eachCount()
+            images.filter { sizes.getValue(it).let { size -> size == 0L || counts.getValue(size) > 1 } }
+        }
+        val buffer = ByteArray(64 * 1024)
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun fingerprint(input: InputStream): String {
+            digest.reset()
+            var size = 0L
+            while (true) {
+                caller.ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+                size += count
+            }
+            if (size == 0L) throw IOException()
+            return "$size:${encodeHash(digest.digest())}"
+        }
+        val hashes = mutableMapOf<String, String>()
+        for (batch in candidates.chunked(32)) {
+            caller.ensureActive()
+            if (hidden) {
+                val byFile = batch.associateBy { it.file }
+                try {
+                    RootGalleryFiles.readFiles(byFile.keys) { file, raw ->
+                        caller.ensureActive()
+                        val image = byFile.getValue(file)
+                        hashes[image.id] = (if (image.encrypted) GalleryEncryption.open(raw) else raw).use(::fingerprint)
+                    }
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (_: Exception) {
+                    // 批量读取中断时，剩余图片逐张重试
+                }
+            }
+            for (image in batch) {
+                if (image.id in hashes) continue
+                caller.ensureActive()
+                try {
+                    hashes[image.id] = openGalleryImage(image).use(::fingerprint)
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (_: Exception) {
+                    continue
+                }
+            }
+        }
+        if (images.isNotEmpty() && candidates.size == images.size && hashes.isEmpty()) return@access null
+        val groups = hashes.keys.groupBy { hashes.getValue(it) }.values.filter { it.size > 1 }
+        GalleryDuplicates(groups, candidates.size - hashes.size)
     }
 
     suspend fun exportAlbumZip(albumId: String, directoryUri: Uri): Boolean {

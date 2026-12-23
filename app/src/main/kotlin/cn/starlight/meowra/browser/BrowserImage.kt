@@ -23,11 +23,15 @@ internal data class BrowserImage(val file: File, val name: String, val mime: Str
 
 private val pixivMasterPath = Regex("""/(?:c/[^/]+/)?img-master(/img/(?:[^/]+/)*[^/]+)_master[0-9]+(\.[A-Za-z0-9]+)$""")
 
-internal fun pixivImageReferer(address: String): String? {
+internal fun imageReferer(address: String): String? {
     val source = runCatching { URI(address) }.getOrNull() ?: return null
-    return "https://www.pixiv.net/".takeIf {
-        source.scheme.equals("https", true) && source.host.equals("i.pximg.net", true) &&
-            source.rawUserInfo == null && (source.port == -1 || source.port == 443)
+    if (!source.scheme.equals("https", true) || source.rawUserInfo != null || (source.port != -1 && source.port != 443)) return null
+    val host = source.host?.lowercase() ?: return null
+    return when {
+        host == "i.pximg.net" -> "https://www.pixiv.net/"
+        host == "sinaimg.cn" || host.endsWith(".sinaimg.cn") ||
+            host == "sinaimg.com" || host.endsWith(".sinaimg.com") -> "https://weibo.com/"
+        else -> null
     }
 }
 
@@ -44,7 +48,7 @@ private fun pixivOriginalAddress(address: String): URI? {
 }
 
 private suspend fun downloadBrowserOriginal(
-    address: URI, userAgent: String, output: File, pixivRefererFix: Boolean,
+    address: URI, userAgent: String, output: File, refererFix: Boolean,
     onDownloadProgress: (Float?) -> Unit,
 ): String? = try {
     withTimeoutOrNull(12_000) {
@@ -58,7 +62,7 @@ private suspend fun downloadBrowserOriginal(
                 connection.readTimeout = 4_000
                 connection.setRequestProperty("User-Agent", userAgent)
                 connection.setRequestProperty("Accept", "image/*")
-                if (pixivRefererFix) pixivImageReferer(address.toString())?.let { connection.setRequestProperty("Referer", it) }
+                if (refererFix) imageReferer(address.toString())?.let { connection.setRequestProperty("Referer", it) }
                 if (connection.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
                 val length = connection.contentLengthLong
                 if (length == 0L || length > limit) return@withContext null
@@ -98,7 +102,7 @@ private suspend fun downloadBrowserOriginal(
 }
 
 internal suspend fun WebView.captureBrowserImage(
-    cacheDir: File, highQualitySave: Boolean, pixivRefererFix: Boolean,
+    cacheDir: File, highQualitySave: Boolean, refererFix: Boolean,
     onDownloadProgress: (Float?) -> Unit, onDownloadFinished: () -> Unit, knownOriginal: String? = null, isCurrent: () -> Boolean,
 ): BrowserImage? {
     if (!isCurrent()) return null
@@ -183,7 +187,7 @@ internal suspend fun WebView.captureBrowserImage(
         val output = File.createTempFile("browser-", ".image", cacheDir).also { image = it }
         val original = if (highQualitySave) pixivOriginalAddress(address) else null
         val originalMime = if (original == null) null else try {
-            downloadBrowserOriginal(original, settings.userAgentString, output, pixivRefererFix, onDownloadProgress)
+            downloadBrowserOriginal(original, settings.userAgentString, output, refererFix, onDownloadProgress)
         } finally {
             onDownloadFinished()
         }
@@ -221,7 +225,7 @@ internal suspend fun WebView.captureBrowserImage(
             } else null
         }) ?: if (knownOriginal == address && isCurrent()) {
             try {
-                downloadBrowserOriginal(URI(address), settings.userAgentString, output, pixivRefererFix, onDownloadProgress)
+                downloadBrowserOriginal(URI(address), settings.userAgentString, output, refererFix, onDownloadProgress)
             } finally {
                 onDownloadFinished()
             }

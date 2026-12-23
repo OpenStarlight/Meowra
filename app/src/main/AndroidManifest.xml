@@ -34,7 +34,7 @@
                 android:resource="@xml/gallery_paths" />
         </provider>
         <provider
-            android:name=".util.GalleryPrivateShareProvider"
+            android:name=".util.gallery.GalleryPrivateShareProvider"
             android:authorities="${applicationId}.gallery-private"
             android:exported="false"
             android:grantUriPermissions="true" />

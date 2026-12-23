@@ -1,4 +1,4 @@
-package cn.starlight.meowra.ui
+package cn.starlight.meowra.util.gallery
 
 import cn.starlight.meowra.R
 

@@ -1,4 +1,4 @@
-package cn.starlight.meowra.util
+package cn.starlight.meowra.util.gallery
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties

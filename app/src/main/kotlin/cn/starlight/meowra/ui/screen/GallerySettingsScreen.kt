@@ -1,14 +1,8 @@
 package cn.starlight.meowra.ui.screen
 
-import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.icu.text.ListFormatter
-import android.net.Uri
 import android.os.Build
-import android.os.Environment
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
@@ -47,7 +41,7 @@ import cn.starlight.meowra.ui.GalleryStorageLocation
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
-import cn.starlight.meowra.ui.PrivateAlbumAuthTimeout
+import cn.starlight.meowra.util.gallery.PrivateAlbumAuthTimeout
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.ui.widget.SettingCombo
 import cn.starlight.meowra.ui.widget.SettingGroup
@@ -55,9 +49,7 @@ import cn.starlight.meowra.ui.widget.SettingRow
 import cn.starlight.meowra.util.SystemUtil
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -96,11 +88,6 @@ internal fun GallerySettingsContent(
     val context = LocalContext.current
     val settings = LocalGallerySettings.current
     var pendingAction by rememberSaveable { mutableStateOf<GalleryStorageAction?>(null) }
-    val hasStoragePermission = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
-        else context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
-            context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-    }
     val runStorageAction: (GalleryStorageAction) -> Unit = { action ->
         scope.launch {
             if (action.isTransfer) {
@@ -120,7 +107,7 @@ internal fun GallerySettingsContent(
         pendingAction?.let { action ->
             pendingAction = null
             if (hiddenStorage || storageBusy || gallery.migrating) return@let
-            if (hasStoragePermission()) runStorageAction(action)
+            if (SystemUtil.hasStoragePermission(context)) runStorageAction(action)
             else Toast.makeText(context, R.string.gallery_storage_permission_required, Toast.LENGTH_LONG).show()
         }
     }
@@ -130,20 +117,12 @@ internal fun GallerySettingsContent(
         if (hiddenStorage || storageBusy || gallery.migrating || pendingAction != null) return@request
         val usesStorage = action.isTransfer || action.location == GalleryStorageLocation.Storage ||
             gallery.storageLocation == GalleryStorageLocation.Storage
-        if (!usesStorage || hasStoragePermission()) {
+        if (!usesStorage || SystemUtil.hasStoragePermission(context)) {
             runStorageAction(action)
         } else {
             pendingAction = action
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    try {
-                        requestAllFiles.launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", context.packageName, null)))
-                    } catch (_: ActivityNotFoundException) {
-                        requestAllFiles.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                    }
-                } else {
-                    requestLegacyStorage.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
-                }
+                SystemUtil.requestStoragePermission(context, requestAllFiles, requestLegacyStorage)
             }.onFailure { permissionResult() }
         }
     }
@@ -222,10 +201,7 @@ internal fun GalleryContentProtectionSettings(onSettingsChange: (GallerySettings
     val style = LocalMeowraStyle.current
     val context = LocalContext.current
     val blurSettings by produceState<Intent?>(null, context) {
-        value = withContext(Dispatchers.IO) {
-            Intent("com.android.settings.action.PRIVACY_THUMBNAIL_BLUR_SETTING").setPackage("com.android.settings")
-                .takeIf { it.resolveActivityInfo(context.packageManager, 0)?.exported == true && SystemUtil.isMiuiOrHyperOs }
-        }
+        value = SystemUtil.MiuiRecentsBlur.settingsIntent(context)
     }
     val next: @Composable () -> Unit = {
         val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl

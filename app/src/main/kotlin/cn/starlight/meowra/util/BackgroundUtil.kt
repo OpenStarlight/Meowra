@@ -1,6 +1,5 @@
 package cn.starlight.meowra.util
 
-import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -28,63 +27,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 internal fun Context.backgroundFile(name: String): File = File(File(filesDir, "backgrounds"), name)
-
-// 获取系统壁纸，需要 Root 权限
-@Suppress("MissingPermission")
-internal suspend fun captureBackgroundWallpaper(context: Context): String? = withContext(Dispatchers.IO) {
-    val target = runCatching {
-        val directory = File(context.filesDir, "backgrounds").apply { mkdirs() }
-        File.createTempFile("wallpaper_", ".img", directory)
-    }.getOrNull() ?: return@withContext null
-    var keep = false
-    try {
-        val manager = WallpaperManager.getInstance(context)
-        runCatching {
-            manager.getWallpaperFile(WallpaperManager.FLAG_SYSTEM)?.let { descriptor ->
-                android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-                    target.outputStream().use { output -> input.copyTo(output) }
-                }
-            }
-        }
-        var preview = runCatching { decodeImageBitmap(target, 256) }.getOrNull()
-        if (preview == null) {
-            val user = android.os.Process.myUid() / 100_000
-            val hyperOs = "/data/system/theme_magic/users/$user/wallpaper/image"
-            val system = "/data/system/users/$user"
-            val paths = listOf("$hyperOs/home_wallpaper.jpg", "$hyperOs/home_wallpaper.png", "$system/wallpaper", "$system/wallpaper_orig")
-            val command = "[ \"$(/system/bin/id -u)\" = 0 ] || exit 1; best=; for file in ${paths.joinToString(" ")}; do " +
-                    $$"[ -s \"$file\" ] && [ -r \"$file\" ] || continue; " +
-                    $$"if [ -z \"$best\" ] || [ \"$file\" -nt \"$best\" ]; then best=$file; fi; " +
-                    $$"done; [ -n \"$best\" ] && exec cat \"$best\""
-            val process = runCatching {
-                ProcessBuilder("su", "-c", command).redirectOutput(target).redirectError(File("/dev/null")).start()
-            }.getOrNull()
-            if (process != null) {
-                try {
-                    if (process.waitFor(25, TimeUnit.SECONDS) && process.exitValue() == 0) {
-                        preview = runCatching { decodeImageBitmap(target, 256) }.getOrNull()
-                    }
-                } finally {
-                    if (process.isAlive) process.destroyForcibly()
-                }
-            }
-        }
-        preview?.recycle()
-        ensureActive()
-        keep = preview != null
-        target.name.takeIf { keep }
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: Exception) {
-        null
-    } finally {
-        if (!keep) target.delete()
-    }
-}
 
 internal suspend fun importBackground(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
     var target: File? = null

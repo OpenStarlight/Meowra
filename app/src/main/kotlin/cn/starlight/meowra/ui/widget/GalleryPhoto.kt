@@ -44,7 +44,7 @@ import cn.starlight.meowra.ui.GalleryAlbum
 import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
-import cn.starlight.meowra.util.RootGalleryFiles
+import cn.starlight.meowra.util.gallery.RootGalleryFiles
 import cn.starlight.meowra.util.decodeImageBitmap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope

@@ -1,4 +1,4 @@
-package cn.starlight.meowra.util
+package cn.starlight.meowra.util.gallery
 
 import android.os.Build
 import android.os.SystemClock
@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import kotlin.collections.iterator
 
 internal class PrivateAlbumAuthentication(private val activity: ComponentActivity) {
     private var pendingResult: ((Boolean) -> Unit)? = null
@@ -89,8 +90,8 @@ internal class PrivateAlbumSession : ViewModel() {
 
     fun expire(timeoutMillis: Long) {
         val now = SystemClock.elapsedRealtime()
-        for (entry in authenticatedAt.toMap()) {
-            if (now - entry.value >= timeoutMillis) authenticatedAt.remove(entry.key)
+        for ((key, value) in authenticatedAt.toMap()) {
+            if (now - value >= timeoutMillis) authenticatedAt.remove(key)
         }
     }
 

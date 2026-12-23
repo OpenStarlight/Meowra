@@ -1,14 +1,11 @@
 package cn.starlight.meowra.ui
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
-import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -20,8 +17,9 @@ import android.webkit.MimeTypeMap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.core.graphics.createBitmap
-import cn.starlight.meowra.util.GalleryEncryption
-import cn.starlight.meowra.util.RootGalleryFiles
+import cn.starlight.meowra.util.SystemUtil
+import cn.starlight.meowra.util.gallery.GalleryEncryption
+import cn.starlight.meowra.util.gallery.RootGalleryFiles
 import cn.starlight.meowra.util.decodeImageBitmap
 import cn.starlight.meowra.util.openGalleryFile
 import cn.starlight.meowra.util.openGalleryImage
@@ -656,10 +654,9 @@ internal class GalleryStore(context: Context) {
     private fun checkStorageAccess(location: GalleryStorageLocation) {
         if (location == GalleryStorageLocation.Hidden && storage.rootAvailable != true) throw IOException()
         if (location != GalleryStorageLocation.Storage) return
-        val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()
-        else application.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
-            application.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-        if (!allowed || Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED) throw IOException()
+        if (!SystemUtil.hasStoragePermission(application) || Environment.getExternalStorageState() != Environment.MEDIA_MOUNTED) {
+            throw IOException()
+        }
     }
 
     private fun moveAlbums(from: GalleryStorageLocation, targetLocation: GalleryStorageLocation, switchLocation: Boolean): GalleryTransferResult {

@@ -1,4 +1,4 @@
-package cn.starlight.meowra.util
+package cn.starlight.meowra.util.gallery
 
 import android.content.ContentProvider
 import android.content.ContentValues
@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import cn.starlight.meowra.ui.GalleryImage
+import cn.starlight.meowra.util.openGalleryImage
 import kotlinx.coroutines.Dispatchers
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -39,7 +40,7 @@ class GalleryPrivateShareProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val share = shares[uri]?.takeIf { it.isActive && mode == "r" } ?: throw FileNotFoundException()
-        val (reader, writer) = try {
+        val [reader, writer] = try {
             ParcelFileDescriptor.createReliablePipe()
         } catch (error: IOException) {
             throw FileNotFoundException().apply { initCause(error) }

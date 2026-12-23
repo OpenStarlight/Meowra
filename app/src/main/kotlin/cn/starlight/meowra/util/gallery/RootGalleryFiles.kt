@@ -1,4 +1,4 @@
-package cn.starlight.meowra.util
+package cn.starlight.meowra.util.gallery
 
 import android.util.Base64
 import android.util.Log

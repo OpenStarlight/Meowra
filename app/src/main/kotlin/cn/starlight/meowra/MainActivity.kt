@@ -1,12 +1,8 @@
 package cn.starlight.meowra
 
-import android.app.LocaleManager
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
-import android.os.Build
 import android.os.Bundle
-import android.os.LocaleList
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -64,14 +60,13 @@ import cn.starlight.meowra.ui.PaletteStyle
 import cn.starlight.meowra.ui.ThemeMode
 import cn.starlight.meowra.ui.ThemePalette
 import cn.starlight.meowra.ui.MeowraPage
-import cn.starlight.meowra.ui.PrivateAlbumAuthTimeout
+import cn.starlight.meowra.util.gallery.PrivateAlbumAuthTimeout
 import cn.starlight.meowra.ui.screen.HomePostcardSession
 import cn.starlight.meowra.ui.screen.HomePostcardTheme
 import cn.starlight.meowra.ui.screen.MeowraScreen
-import cn.starlight.meowra.util.MiuiRecentsBlur
-import cn.starlight.meowra.util.PrivateAlbumAuthentication
-import cn.starlight.meowra.util.PrivateAlbumSession
 import cn.starlight.meowra.util.SystemUtil
+import cn.starlight.meowra.util.gallery.PrivateAlbumAuthentication
+import cn.starlight.meowra.util.gallery.PrivateAlbumSession
 import cn.starlight.meowra.util.backgroundColor
 import cn.starlight.meowra.util.backgroundFile
 import cn.starlight.meowra.util.pruneGalleryShares
@@ -99,21 +94,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun attachBaseContext(newBase: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            val tag = newBase.getSharedPreferences("settings", MODE_PRIVATE).getString("language", null)
-            if (!tag.isNullOrEmpty()) {
-                val config = Configuration(newBase.resources.configuration)
-                config.setLocales(LocaleList.forLanguageTags(tag))
-                super.attachBaseContext(newBase.createConfigurationContext(config))
-                return
-            }
-        }
-        super.attachBaseContext(newBase)
+        super.attachBaseContext(SystemUtil.AppLocales.localizedContext(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (lastNonConfigurationInstance == null) MiuiRecentsBlur.restore(this)
+        if (lastNonConfigurationInstance == null) SystemUtil.MiuiRecentsBlur.restore(this)
         if (savedInstanceState == null) receivePixivLookup(intent)
         else pendingSharedPixivPid = savedInstanceState.getString(PixivShareActivity.EXTRA_PID)
         enableEdgeToEdge()
@@ -158,13 +144,7 @@ class MainActivity : ComponentActivity() {
                 refererFix = preferences.getBoolean("pixiv_referer_fix", false),
             ),
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && preferences.contains("language")) {
-            val manager = getSystemService(LocaleManager::class.java)
-            if (manager != null && manager.applicationLocales.isEmpty) {
-                manager.applicationLocales = LocaleList.forLanguageTags(preferences.getString("language", ""))
-            }
-            preferences.edit { remove("language") }
-        }
+        SystemUtil.AppLocales.migrate(this)
         var appearance by mutableStateOf(Appearance.entries.firstOrNull { it.name == preferences.getString("appearance", null) } ?: Appearance.Material)
         var themeMode by mutableStateOf(ThemeMode.entries.firstOrNull { it.name == preferences.getString("theme_mode", null) } ?: ThemeMode.System)
         val savedHomeStyle = preferences.getString("home_postcard_theme", null)
@@ -315,7 +295,7 @@ class MainActivity : ComponentActivity() {
                                 if ((gallerySettings.forceBlurRecentsPreview && !it.forceBlurRecentsPreview) ||
                                     (gallerySettings.hideRecentsPreview && !it.hideRecentsPreview)
                                 ) {
-                                    MiuiRecentsBlur.restore(this@MainActivity)
+                                    SystemUtil.MiuiRecentsBlur.restore(this@MainActivity)
                                 }
                                 gallerySettings = it
                                 preferences.edit {
@@ -360,12 +340,7 @@ class MainActivity : ComponentActivity() {
                             onLanguageChange = {
                                 if (language != it) {
                                     language = it
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        getSystemService(LocaleManager::class.java)?.applicationLocales = LocaleList.forLanguageTags(it.tag)
-                                    } else {
-                                        preferences.edit { putString("language", it.tag) }
-                                        recreate()
-                                    }
+                                    SystemUtil.AppLocales.setTag(this@MainActivity, it.tag)
                                 }
                             },
                             onThemeModeChange = {
@@ -442,7 +417,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        MiuiRecentsBlur.restore(this)
+        SystemUtil.MiuiRecentsBlur.restore(this)
         privateAlbumAuthentication.cancel()
         super.onDestroy()
     }
@@ -450,11 +425,7 @@ class MainActivity : ComponentActivity() {
     // 重新检测语言
     override fun onResume() {
         super.onResume()
-        val tag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            getSystemService(LocaleManager::class.java)?.applicationLocales?.get(0)?.toLanguageTag()
-        } else {
-            preferences.getString("language", null)
-        }
+        val tag = SystemUtil.AppLocales.getTag(this)
         language = AppLanguage.entries.firstOrNull { it.tag == tag } ?: AppLanguage.System
     }
 }

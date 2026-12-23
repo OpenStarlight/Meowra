@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import kotlin.math.roundToInt
@@ -108,19 +109,34 @@ private fun decodeImageBitmap(file: File, maxSize: Int, fitHeight: Int?, fitWidt
     if (encryptedImage == null && !RootGalleryFiles.contains(file) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         return decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null)
     }
-    return decodeImageStream(maxSize, fitHeight, fitWidth) {
-        if (encryptedImage != null) openGalleryImage(encryptedImage) else openGalleryFile(file)
+    fun open() = if (encryptedImage != null) openGalleryImage(encryptedImage) else openGalleryFile(file)
+    return open().buffered().use { input ->
+        // 尺寸、方向和像素解码共用一次文件读取，文件头过大时再重新打开
+        input.mark(256 * 1024)
+        val shared = object : FilterInputStream(input) {
+            override fun close() = Unit
+        }
+        decodeImageStream(maxSize, fitHeight, fitWidth) { headerOnly ->
+            try {
+                input.reset()
+                if (!headerOnly) input.mark(0)
+                shared
+            } catch (_: IOException) {
+                input.close()
+                open()
+            }
+        }
     }
 }
 
-private fun decodeImageStream(maxSize: Int, fitHeight: Int?, fitWidth: Boolean, open: () -> InputStream?): Bitmap? {
-    fun decode(options: BitmapFactory.Options) = open()?.use { BitmapFactory.decodeStream(it, null, options) }
+private fun decodeImageStream(maxSize: Int, fitHeight: Int?, fitWidth: Boolean, open: (headerOnly: Boolean) -> InputStream?): Bitmap? {
+    fun decode(options: BitmapFactory.Options) = open(options.inJustDecodeBounds)?.use { BitmapFactory.decodeStream(it, null, options) }
 
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     decode(options)
     if (options.outWidth <= 0 || options.outHeight <= 0) return null
     val orientation = runCatching {
-        open()?.buffered()?.use {
+        open(true)?.buffered()?.use {
             ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         }
     }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL

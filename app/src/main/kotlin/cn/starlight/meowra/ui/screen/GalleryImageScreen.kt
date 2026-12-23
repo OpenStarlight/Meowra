@@ -495,7 +495,7 @@ private fun ZoomableGalleryImage(image: GalleryImage, modifier: Modifier, onTap:
         if (width == 0 || height == 0) return@BoxWithConstraints
         val viewport = IntSize(width, height)
         val photo = rememberGalleryBitmap(
-            image, thumbnail = false, viewport = viewport, zoomed = (zoomOverride ?: 1f) > 1f,
+            image, viewport, zoomed = (zoomOverride ?: 1f) > 1f,
         )
         val ratio = photo?.let { it.width.toFloat() / it.height } ?: 1f
         val fittedWidth = minOf(width.toFloat(), height * ratio)

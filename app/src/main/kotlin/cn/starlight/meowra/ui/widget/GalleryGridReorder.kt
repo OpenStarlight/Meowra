@@ -35,13 +35,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun rememberGalleryGridReorder(
+internal fun <T> rememberGalleryGridReorder(
     gridState: LazyGridState,
-    orderedIds: List<String>,
+    items: List<T>,
+    key: (T) -> String,
     canMove: (String, String) -> Boolean = { _, _ -> true },
     onReorder: suspend (List<String>) -> Boolean,
 ): GalleryGridReorder {
-    val source = rememberUpdatedState(orderedIds)
+    val orderedIds = remember(items, key) {
+        object : AbstractList<String>() {
+            override val size get() = items.size
+            override fun get(index: Int) = key(items[index])
+        }
+    }
+    val source = rememberUpdatedState<List<String>>(orderedIds)
     val move = rememberUpdatedState(canMove)
     val commit = rememberUpdatedState(onReorder)
     val scope = rememberCoroutineScope()
@@ -146,8 +153,10 @@ internal class GalleryGridReorder(
     private val scope: CoroutineScope,
 ) {
     private var originalOrder: List<String>? = null
-    private var reorderedIds by mutableStateOf<List<String>?>(null)
-    val order: List<String> get() = reorderedIds ?: source.value
+    var reorderedIds by mutableStateOf<List<String>?>(null)
+        private set
+    private val order: List<String> get() = reorderedIds ?: source.value
+    private var draggedIndex = -1
     var draggedId by mutableStateOf<String?>(null)
         private set
     private var saving by mutableStateOf(false)
@@ -185,13 +194,17 @@ internal class GalleryGridReorder(
     fun gridPosition(position: Offset, left: Int): Offset =
         position - Offset(left.toFloat(), gridState.layoutInfo.beforeContentPadding.toFloat())
 
-    fun itemAt(position: Offset): String? =
-        gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key in order && it.contains(position) }?.key as? String
+    fun itemAt(position: Offset): String? {
+        val item = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.contains(position) } ?: return null
+        return order.getOrNull(item.index)?.takeIf { it == item.key }
+    }
 
     fun start(id: String, origin: Offset): Boolean {
-        if (saving || returningItem != null || reorderedIds != null || draggedId != null || id !in order) return false
+        if (saving || returningItem != null || reorderedIds != null || draggedId != null) return false
         val item = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id } ?: return false
+        if (source.value.getOrNull(item.index) != id) return false
         originalOrder = source.value
+        draggedIndex = item.index
         pointer = origin
         grabOffset = origin - item.position
         draggedSize = Offset(item.size.width.toFloat(), item.size.height.toFloat())
@@ -210,8 +223,8 @@ internal class GalleryGridReorder(
         val layout = gridState.layoutInfo
         val items = layout.visibleItemsInfo
         val ids = order
-        val from = ids.indexOf(id)
-        if (from < 0 || items.any { it.key == id && it.index != from }) return
+        val from = draggedIndex
+        if (ids.getOrNull(from) != id || items.any { it.key == id && it.index != from }) return
         val center = pointer - grabOffset + draggedSize / 2f
         val target = if (scrollDistance == 0f) {
             items.firstOrNull { it.contains(center) }
@@ -219,7 +232,7 @@ internal class GalleryGridReorder(
             val y = if (scrollDistance < 0f) minOf(center.y, pointer.y) else maxOf(center.y, pointer.y)
             val edgeCenter = Offset(center.x, y.coerceIn(layout.viewportStartOffset.toFloat(), layout.viewportEndOffset - 1f))
             items.firstOrNull { it.contains(edgeCenter) }
-                ?: items.filter {
+                ?: items.asSequence().filter {
                     it.offset.y < layout.viewportEndOffset && it.offset.y + it.size.height > layout.viewportStartOffset
                 }.minByOrNull {
                     (edgeCenter - it.position - Offset(it.size.width / 2f, it.size.height / 2f)).getDistanceSquared()
@@ -230,13 +243,15 @@ internal class GalleryGridReorder(
         if (scrollDistance > 0f && to < from || scrollDistance < 0f && to > from) return
         if (targetId != id && ids.getOrNull(to) == targetId && canMove.value(id, targetId)) {
             reorderedIds = ids.toMutableList().apply { add(to, removeAt(from)) }
+            draggedIndex = to
         }
     }
 
     fun edgeScrollDelta(edge: Float): Float {
         val id = draggedId ?: return 0f
         val layout = gridState.layoutInfo
-        val index = order.indexOf(id)
+        if (originalOrder != source.value) return 0f
+        val index = draggedIndex
         val above = (layout.viewportStartOffset + edge - pointer.y) / edge
         val below = (pointer.y - layout.viewportEndOffset + edge) / edge
         return when {
@@ -250,9 +265,9 @@ internal class GalleryGridReorder(
         val id = draggedId ?: return
         val releasedAt = pointer - grabOffset
         val ids = order
-        val from = ids.indexOf(id)
+        val from = draggedIndex
         val center = releasedAt + draggedSize / 2f
-        val to = if (complete && from >= 0 && originalOrder == source.value) {
+        val to = if (complete && ids.getOrNull(from) == id && originalOrder == source.value) {
             gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.contains(center) }?.index?.takeIf { index ->
                 ids.getOrNull(index)?.let { it == id || canMove.value(id, it) } == true
             }

@@ -577,6 +577,7 @@ internal fun MeowraScreen(
         }
     }
     var requestedTab by remember(pager) { mutableStateOf<Int?>(null) }
+    val albumGridState = rememberLazyGridState()
     val selectTab: (Int) -> Unit = remember(pager, scope) {
         var pending: Job? = null
         val select: (Int) -> Unit = { target ->
@@ -800,7 +801,7 @@ internal fun MeowraScreen(
             ThemeTab.entries.map { stringResource(it.label) }
         } else emptyList()
         val themePager = if (themeLabels.isNotEmpty()) rememberPagerState { themeLabels.size } else null
-        val galleryGrid = if (destination == MeowraPage.Gallery) rememberLazyGridState() else null
+        val galleryGrid = if (destination == MeowraPage.Gallery) albumGridState else null
         val fixedTopInset = searchQuery != null || isSubpage && (!material || themePager != null)
         val scrollStates = if (themePager == null) listOf(rememberScrollState()) else {
             themeLabels.indices.map { index -> key(index) { rememberScrollState() } }
@@ -1334,6 +1335,7 @@ internal fun MeowraScreen(
                         panel(0, scrollStates[0])
                     }
                 } else if (galleryGrid != null) {
+                    val previewScope = rememberCoroutineScope()
                     GalleryList(
                         gallery, contentPadding,
                             contextAlbumId = contextAlbumId,
@@ -1349,6 +1351,9 @@ internal fun MeowraScreen(
                                         focusManager.clearFocus()
                                         val route = GalleryAlbumRoute(album.id)
                                         grantPrivateAlbumRoute(route)
+                                        album.images.take(16).forEach { image ->
+                                            previewScope.preloadGalleryPhoto(image, gallerySettings.maskSensitiveContent && image.sensitive)
+                                        }
                                         openAlbumId = album.id
                                         stack.add(route)
                                         onNavigate(MeowraPage.Gallery)
@@ -2064,6 +2069,16 @@ internal fun MeowraScreen(
     val unlockedPrivateAlbumIds = buildSet {
         for (album in gallery.albums) {
             if (album.isPrivate && privateAlbumSession.isAuthenticated(album.id, timeoutMillis)) add(album.id)
+        }
+    }
+    LaunchedEffect(requestedTab, gallery.loaded) {
+        if (requestedTab == MeowraPage.Gallery.ordinal && stack.lastOrNull() == MainRoute) {
+            val query = albumQuery.trim()
+            gallery.albums.asSequence().filter { query.isEmpty() || it.name.contains(query, ignoreCase = true) }
+                .drop(albumGridState.firstVisibleItemIndex).take(12).forEach { album ->
+                    val locked = album.isPrivate && album.id !in unlockedPrivateAlbumIds
+                    album.cover?.let { preloadGalleryPhoto(it, locked || (gallerySettings.maskSensitiveContent && album.sensitive)) }
+                }
         }
     }
     CompositionLocalProvider(

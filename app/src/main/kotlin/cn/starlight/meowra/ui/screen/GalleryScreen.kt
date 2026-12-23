@@ -53,6 +53,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -119,6 +120,7 @@ import cn.starlight.meowra.ui.GalleryAlbum
 import cn.starlight.meowra.ui.GalleryCoverAspect
 import cn.starlight.meowra.ui.GalleryDuplicates
 import cn.starlight.meowra.ui.GalleryImage
+import cn.starlight.meowra.ui.GalleryStorageLocation
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
@@ -132,6 +134,7 @@ import cn.starlight.meowra.ui.widget.GalleryPictureGlassPopup
 import cn.starlight.meowra.ui.widget.GalleryPictureToolbarAction
 import cn.starlight.meowra.ui.widget.GalleryPhoto
 import cn.starlight.meowra.ui.widget.GalleryPhotoBadge
+import cn.starlight.meowra.ui.widget.GalleryPhotoPrefetch
 import cn.starlight.meowra.ui.widget.LayeredBackdrop
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
@@ -181,6 +184,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.window.WindowListPopup
 
+private val galleryCacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+
 @Composable
 internal fun GalleryList(
     store: GalleryStore,
@@ -207,16 +212,20 @@ internal fun GalleryList(
             )
         }
     } else {
-        val albumsById = remember(albums) { albums.associateBy { it.id } }
-        val reorder = rememberGalleryGridReorder(state, remember(albums) { albums.map { it.id } }) { ids ->
+        val reorder = rememberGalleryGridReorder(state, albums, key = { it.id }) { ids ->
             store.reorderAlbums(ids).also { saved ->
                 if (!saved) Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
             }
         }
+        val orderedAlbums = reorder.reorderedIds?.let { ids ->
+            val albumsById = remember(albums) { albums.associateBy { it.id } }
+            remember(ids, albumsById) { ids.mapNotNull(albumsById::get) }
+        } ?: albums
         Box(modifier) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
                 state = state,
+                cacheWindow = galleryCacheWindow,
                 modifier = Modifier.fillMaxSize().galleryGridReorder(
                     reorder,
                     enabled = searchQuery.isEmpty() && albums.size > 1,
@@ -228,14 +237,14 @@ internal fun GalleryList(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(reorder.order.mapNotNull(albumsById::get), key = { it.id }) { album ->
+                items(orderedAlbums, key = { it.id }) { album ->
                     GalleryPressCard(
                         reorder.itemModifier(this, album.id).aspectRatio(GalleryCoverAspect), 20.dp,
                         onClick = { onContextAlbumChange(null); onOpen(album) },
                         onLongClick = { onContextAlbumChange(album.id) },
                     ) {
                         val cover = album.cover
-                        GalleryAlbumCover(album, Modifier.matchParentSize(), 28.dp, style.secondaryText) {
+                        GalleryAlbumCover(album, Modifier.matchParentSize(), 28.dp, style.secondaryText, grid = state) {
                             Symbol(MiuixIcons.Symbol.Image, null, Modifier.size(28.dp), tint = style.secondaryText)
                         }
                         Column(
@@ -400,10 +409,9 @@ internal fun GalleryAlbumScreen(
             else -> Unit
         }
     }
-    val selectedCover = album.images.firstOrNull { it.id == coverPhotoId }
-    val photosById = remember(album.images) { album.images.associateBy { it.id } }
+    val photosById by remember(album.images) { lazy { album.images.associateBy { it.id } } }
     val reorder = rememberGalleryGridReorder(
-        gridState, remember(album.images) { album.images.map { it.id } },
+        gridState, album.images, key = { it.id },
         canMove = { from, to -> photosById[from]?.pinned == photosById[to]?.pinned },
     ) { ids ->
         if (!authorizeReorder()) return@rememberGalleryGridReorder false
@@ -411,16 +419,22 @@ internal fun GalleryAlbumScreen(
             if (!saved) Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
         }
     }
-    val photoOrder = reorder.order
-    val photoGroups = remember(photoOrder, photosById, filtering, photoQuery, duplicateSearch, duplicates) {
-        duplicateSearch?.groups(photosById) ?: listOf(
-            photoOrder.mapNotNull(photosById::get).filter { !filtering || it.name.contains(photoQuery, ignoreCase = true) },
-        )
+    val photoOrder = reorder.reorderedIds
+    val photoGroups = remember(album.images, photoOrder, filtering, photoQuery, duplicateSearch, duplicates) {
+        if (duplicateSearch != null) duplicateSearch.groups(photosById) else {
+            val photos = photoOrder?.mapNotNull(photosById::get) ?: album.images
+            listOf(if (filtering) photos.filter { it.name.contains(photoQuery, ignoreCase = true) } else photos)
+        }
     }
-    val visiblePhotos = remember(photoGroups) { photoGroups.singleOrNull() ?: photoGroups.flatten() }
-    val selectedImages = visiblePhotos.filter { it.id in selection }
-    val selectedPhoto = selectedImages.singleOrNull().takeIf { selecting }
-    val contextPhoto = visiblePhotos.firstOrNull { it.id == contextPhotoId }.takeUnless { selecting || settingCover }
+    val photoCount = remember(photoGroups) { photoGroups.sumOf { it.size } }
+    val visibleById = when {
+        !selecting && contextPhotoId == null -> emptyMap()
+        !filtering && duplicateSearch == null -> photosById
+        else -> remember(photoGroups) { photoGroups.asSequence().flatten().associateBy { it.id } }
+    }
+    val selectedIds = remember(selection, visibleById) { selection.filterTo(mutableSetOf()) { it in visibleById } }
+    val selectedPhoto = selectedIds.singleOrNull()?.let(visibleById::get)
+    val contextPhoto = if (selecting || settingCover) null else contextPhotoId?.let(visibleById::get)
     val pictureGlassMenu = if (glass) remember(contextPhoto?.id) { GalleryPictureGlassMenu() } else null
     val longPressPhoto: (String) -> Unit = { id ->
         if (active && !deleting) {
@@ -517,10 +531,10 @@ internal fun GalleryAlbumScreen(
         ) {
             val subtitle = when {
                 settingCover -> if (album.images.isNotEmpty()) stringResource(R.string.gallery_cover_choose_photo) else ""
-                selecting -> stringResource(R.string.gallery_selected_count, selectedImages.size)
-                duplicateSearch != null && visiblePhotos.isEmpty() -> album.name
+                selecting -> stringResource(R.string.gallery_selected_count, selectedIds.size)
+                duplicateSearch != null && photoCount == 0 -> album.name
                 duplicateSearch != null -> pluralStringResource(
-                    R.plurals.gallery_duplicate_groups, photoGroups.size, photoGroups.size, visiblePhotos.size,
+                    R.plurals.gallery_duplicate_groups, photoGroups.size, photoGroups.size, photoCount,
                 )
                 else -> pluralStringResource(R.plurals.gallery_image_count, album.images.size, album.images.size)
             }
@@ -564,7 +578,7 @@ internal fun GalleryAlbumScreen(
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = style.secondaryText, style = style.body,
                 )
             }
-            if (visiblePhotos.isEmpty() && (!settingCover || coverUri == null)) {
+            if (photoCount == 0 && (!settingCover || coverUri == null)) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     if (duplicateSearch != null && duplicates == null) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -583,6 +597,17 @@ internal fun GalleryAlbumScreen(
                     }
                 }
             } else {
+                if (active && !deleting && reorder.draggedId == null && store.storageLocation != GalleryStorageLocation.Hidden) {
+                    val entries = remember(photoGroups, duplicateSearch) {
+                        if (duplicateSearch == null) photoGroups.single() else buildList<GalleryImage?> {
+                            photoGroups.forEach { group ->
+                                add(null)
+                                addAll(group)
+                            }
+                        }
+                    }
+                    GalleryPhotoPrefetch(gridState, entries, if (settingCover && coverUri != null) 1 else 0, maskSensitiveContent)
+                }
                 val gridPadding = PaddingValues(
                     start = 12.dp, end = 12.dp, top = 4.dp,
                     bottom = if (selecting || contextPhoto != null) maxOf(88.dp, toolbarBottomPadding + 64.dp) else 12.dp,
@@ -590,6 +615,7 @@ internal fun GalleryAlbumScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
                     state = gridState,
+                    cacheWindow = galleryCacheWindow,
                     modifier = Modifier.fillMaxWidth().weight(1f)
                         .then(if (settingCover) Modifier.selectableGroup() else Modifier)
                         .galleryGridReorder(
@@ -597,7 +623,7 @@ internal fun GalleryAlbumScreen(
                             enabled = active && !deleting && !settingCover && !filtering && duplicateSearch == null && album.images.size > 1,
                             contentPadding = gridPadding,
                             onLongPress = longPressPhoto,
-                            canDragImmediately = { if (selecting) it in selection else it == contextPhotoId },
+                            canDragImmediately = { if (selecting) it in selectedIds else it == contextPhotoId },
                         ),
                     contentPadding = gridPadding,
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -620,7 +646,7 @@ internal fun GalleryAlbumScreen(
                     val photoCard: @Composable LazyGridItemScope.(GalleryImage) -> Unit = { photo ->
                         val checked = when {
                             settingCover -> photo.id == coverPhotoId
-                            selecting -> photo.id in selection
+                            selecting -> photo.id in selectedIds
                             else -> photo.id == contextPhoto?.id
                         }
                         GalleryPressCard(
@@ -650,7 +676,7 @@ internal fun GalleryAlbumScreen(
                             onLongClick = if (settingCover) null else ({ longPressPhoto(photo.id) }),
                             role = if (settingCover) Role.RadioButton else Role.Button,
                         ) {
-                            GalleryPhoto(photo, Modifier.matchParentSize(), masked = maskSensitiveContent && photo.sensitive)
+                            GalleryPhoto(photo, Modifier.matchParentSize(), masked = maskSensitiveContent && photo.sensitive, grid = gridState)
                             GalleryPhotoBadge(photo, Modifier.align(Alignment.BottomStart).padding(4.dp))
                             if (checked) {
                                 Box(Modifier.matchParentSize().border(3.dp, style.primary, RoundedCornerShape(6.dp)))
@@ -675,6 +701,7 @@ internal fun GalleryAlbumScreen(
                 }
             }
             if (settingCover) {
+                val selectedCover = coverPhotoId?.let { photosById[it] }
                 val selectedUri = coverUri.takeIf { coverPhotoId == null }
                 val canConfirm = selectedCover != null || selectedUri != null
                 val confirm = { onCropCover(selectedCover?.id, selectedUri) }
@@ -713,7 +740,7 @@ internal fun GalleryAlbumScreen(
                             GalleryPictureAction(MiuixIcons.Symbol.Delete, R.string.gallery_image_delete) {
                                 authorizeOperation { confirmDelete = true }
                             },
-                            active && selecting && selectedImages.isNotEmpty() && !deleting,
+                            active && selecting && selectedIds.isNotEmpty() && !deleting,
                         )
                     }
                 }
@@ -809,14 +836,14 @@ internal fun GalleryAlbumScreen(
             stringResource(R.string.gallery_delete_selected),
             onDismiss = { if (!deleting) confirmDelete = false },
             confirmLabel = stringResource(R.string.gallery_image_delete),
-            canConfirm = selectedImages.isNotEmpty() && !deleting,
+            canConfirm = selectedIds.isNotEmpty() && !deleting,
             destructive = true,
             onConfirm = {
                 if (canUseAlbum()) {
                     deleting = true
                     scope.launch {
                         try {
-                            if (store.deleteImages(album.id, selectedImages.mapTo(mutableSetOf()) { it.id })) {
+                            if (store.deleteImages(album.id, selectedIds)) {
                                 confirmDelete = false
                                 closeActions()
                             } else Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
@@ -827,7 +854,7 @@ internal fun GalleryAlbumScreen(
                 }
             },
         ) {
-            Text(pluralStringResource(R.plurals.gallery_delete_selected_message, selectedImages.size, selectedImages.size),
+            Text(pluralStringResource(R.plurals.gallery_delete_selected_message, selectedIds.size, selectedIds.size),
                 color = style.text, style = style.body)
         }
     }

@@ -11,7 +11,11 @@ import java.net.URI
 import java.util.Locale
 import java.util.UUID
 
+private val explicitScheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*://")
 private val httpAuthorityPrefix = Regex("^(?:https?:)?//[^/?#]*", RegexOption.IGNORE_CASE)
+private val escapedUrlSlash = Regex("""(?<!\\)\\+/""")
+
+internal fun String.unescapeUrlSlashes(): String = if ('\\' in this) replace(escapedUrlSlash, "/") else this
 
 internal fun String.encodeUrlPipes(): String {
     if ('|' !in this) return this
@@ -27,10 +31,9 @@ internal fun isDuplicateConfigurationName(name: String, configurations: List<Ima
 }
 
 internal fun normalizeConfigurationUrl(input: String): String? = runCatching {
-    val value = input.trim()
+    val value = input.trim().unescapeUrlSlashes()
     if (value.isBlank()) return@runCatching null
-    val explicitScheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*://").containsMatchIn(value)
-    val normalized = (if (explicitScheme) value else "https://$value").encodeUrlPipes()
+    val normalized = (if (explicitScheme.containsMatchIn(value)) value else "https://$value").encodeUrlPipes()
     val uri = URI(normalized)
     if (!uri.scheme.equals("https", ignoreCase = true) && !uri.scheme.equals("http", ignoreCase = true)) return@runCatching null
     val address = uri.toURL()
@@ -40,14 +43,14 @@ internal fun normalizeConfigurationUrl(input: String): String? = runCatching {
 
 internal fun ConfigurationState.save(
     id: String?, name: String, description: String, url: String, weight: Int,
-    returnType: ConfigurationReturnType, imageLinkKey: String, disableCache: Boolean,
+    returnType: ConfigurationReturnType, imageLinkKey: String, disableCache: Boolean, imageCount: Int,
 ): ConfigurationState {
     val cleanName = name.trim()
     val cleanUrl = normalizeConfigurationUrl(url) ?: return this
     if (cleanName.isBlank() || weight !in 1..100 || isDuplicateConfigurationName(cleanName, items, id)) return this
     val configuration = ImageConfiguration(
         id ?: UUID.randomUUID().toString(), cleanName, description.trim(), cleanUrl, weight,
-        returnType, imageLinkKey.trim(), disableCache,
+        returnType, imageLinkKey.trim(), disableCache, imageCount.coerceAtLeast(1),
     )
     if (id == null) {
         return copy(items = items + configuration, enabledIds = if (items.isEmpty()) setOf(configuration.id) else enabledIds)
@@ -69,7 +72,7 @@ internal fun SharedPreferences.readConfigurations(): ConfigurationState = runCat
                 add(ImageConfiguration(
                     id, name, item.optString("description"), url, item.optInt("weight", 100).coerceIn(1, 100),
                     ConfigurationReturnType.entries.firstOrNull { it.name == returnType } ?: ConfigurationReturnType.Image,
-                    item.optString("imageLinkKey"), item.optBoolean("disableCache"),
+                    item.optString("imageLinkKey"), item.optBoolean("disableCache"), item.optInt("imageCount", 1).coerceAtLeast(1),
                 ))
             }
         }
@@ -95,7 +98,7 @@ internal fun SharedPreferences.writeConfigurations(state: ConfigurationState) {
     state.items.forEach {
         items.put(JSONObject().put("id", it.id).put("name", it.name).put("description", it.description)
             .put("url", it.url).put("weight", it.weight).put("returnType", it.returnType.name)
-            .put("imageLinkKey", it.imageLinkKey).put("disableCache", it.disableCache))
+            .put("imageLinkKey", it.imageLinkKey).put("disableCache", it.disableCache).put("imageCount", it.imageCount))
     }
     val enabledIds = JSONArray()
     state.enabledIds.forEach { enabledIds.put(it) }

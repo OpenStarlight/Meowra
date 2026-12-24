@@ -62,6 +62,7 @@ import cn.starlight.meowra.ui.widget.SettingCombo
 import cn.starlight.meowra.ui.widget.SettingGroup
 import cn.starlight.meowra.ui.widget.SettingRow
 import cn.starlight.meowra.ui.widget.SettingSlider
+import cn.starlight.meowra.ui.widget.SettingValueDialog
 import cn.starlight.meowra.ui.widget.os4TextFieldColors
 import cn.starlight.meowra.util.isDuplicateConfigurationName
 import cn.starlight.meowra.util.normalizeConfigurationUrl
@@ -319,6 +320,7 @@ internal data class ConfigurationEditorFields(
     val description: TextFieldState,
     val url: TextFieldState,
     val weight: MutableIntState,
+    val imageCount: MutableIntState,
     val configurations: List<ImageConfiguration>,
     val editingId: String?,
     val returnType: MutableState<ConfigurationReturnType>,
@@ -335,12 +337,13 @@ internal fun ConfigurationEditor(fields: ConfigurationEditorFields, active: Bool
     val (name, description, url) = fields
     val style = LocalMeowraStyle.current
     val appearance = style.appearance
+    val json = fields.returnType.value == ConfigurationReturnType.Json
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         listOfNotNull(
             name to R.string.config_name,
             description to R.string.config_description,
             url to R.string.config_url,
-            (fields.imageLinkKey to R.string.config_image_link_key).takeIf { fields.returnType.value == ConfigurationReturnType.Json },
+            (fields.imageLinkKey to R.string.config_image_link_key).takeIf { json },
         ).forEach { (state, labelRes) ->
             val label = stringResource(labelRes)
             if (state === name) {
@@ -373,6 +376,7 @@ internal fun ConfigurationEditor(fields: ConfigurationEditorFields, active: Bool
             }
         }
         SettingGroup {
+            val count = if (json) 4 else 3
             SettingCombo(
                 title = R.string.config_return_type,
                 options = ConfigurationReturnType.entries.map {
@@ -383,14 +387,14 @@ internal fun ConfigurationEditor(fields: ConfigurationEditorFields, active: Bool
                 },
                 selected = fields.returnType.value.ordinal,
                 index = 0,
-                count = 3,
+                count = count,
                 glassBackdrop = LocalActionDialogBackdrop.current,
                 icon = MiuixIcons.Symbol.Document,
                 enabled = active,
                 onSelect = { fields.returnType.value = ConfigurationReturnType.entries[it] },
             )
             SettingRow(
-                R.string.browser_settings_disable_cache, 1, 3,
+                R.string.browser_settings_disable_cache, 1, count,
                 icon = MiuixIcons.Symbol.AppData,
                 summary = stringResource(R.string.config_disable_cache_summary),
                 checked = fields.disableCache.value,
@@ -405,11 +409,33 @@ internal fun ConfigurationEditor(fields: ConfigurationEditorFields, active: Bool
                 enabled = active,
                 onChange = { fields.weight.intValue = it },
                 index = 2,
-                count = 3,
+                count = count,
                 iconRes = R.drawable.ic_config_weight,
                 percent = false,
                 snapToInteger = true,
             )
+            if (json) {
+                var editingCount by rememberSaveable { mutableStateOf(false) }
+                SettingRow(
+                    R.string.config_image_count, 3, count,
+                    iconRes = R.drawable.ic_nav_gallery,
+                    summary = stringResource(R.string.config_image_count_summary),
+                    enabled = active,
+                    onClick = { editingCount = true },
+                    trailing = {
+                        val value = fields.imageCount.intValue.toString()
+                        if (appearance == Appearance.Material) Text(value, color = style.secondaryText)
+                        else MiuixText(value, color = style.secondaryText, style = style.body)
+                    },
+                )
+                if (editingCount) SettingValueDialog(
+                    stringResource(R.string.config_image_count), fields.imageCount.intValue, 1..Int.MAX_VALUE,
+                    stringResource(R.string.config_image_count_hint), onDismiss = { editingCount = false },
+                ) {
+                    fields.imageCount.intValue = it
+                    editingCount = false
+                }
+            }
         }
     }
 }

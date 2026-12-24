@@ -85,9 +85,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import cn.starlight.meowra.R
-import cn.starlight.meowra.browser.BrowserDownloadScope
 import cn.starlight.meowra.browser.BrowserHost
-import cn.starlight.meowra.browser.BrowserImage
 import cn.starlight.meowra.browser.BrowserLoadingIndicator
 import cn.starlight.meowra.browser.BrowserPage
 import cn.starlight.meowra.browser.BrowserSession
@@ -106,12 +104,9 @@ import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
 import cn.starlight.meowra.ui.widget.contentSafeDrawing
 import cn.starlight.meowra.ui.widget.os4TextFieldColors
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -177,6 +172,7 @@ internal fun BrowserScreen(
     gallery: GalleryStore,
     lifecycle: Lifecycle,
     pickConfiguration: () -> ImageConfiguration?,
+    warnedImageCounts: MutableSet<String>,
     highQualitySave: Boolean,
     showBackground: Boolean = false,
     isRouteActive: () -> Boolean,
@@ -190,6 +186,10 @@ internal fun BrowserScreen(
     val currentBackground by rememberUpdatedState(webBackground.toArgb())
     val active = isRouteActive()
     val pages = session.pages
+    val entries = pages.toList()
+    LaunchedEffect(entries, active) {
+        if (active && source is BrowserSource.Configuration) entries.forEach { it.preload() }
+    }
     val movingHistoryState = remember(session) { mutableStateOf(false) }
     val pendingHistory = remember(session) { ArrayDeque<BrowserHistoryMove>() }
     LaunchedEffect(session.rendererLost, active) {
@@ -199,7 +199,8 @@ internal fun BrowserScreen(
         }
     }
     val pendingLookup = session.pendingLookup
-    val webViewReady = pendingLookup?.source is BrowserSource.Configuration && BrowserWarmup.isReady
+    val pendingConfiguration = (pendingLookup?.source as? BrowserSource.Configuration)?.item
+    val webViewReady = pendingConfiguration != null && BrowserWarmup.isReady
     LaunchedEffect(pendingLookup, active, webViewReady) {
         if (active && webViewReady) {
             withFrameNanos {}
@@ -217,7 +218,14 @@ internal fun BrowserScreen(
             (pendingLookup.source is BrowserSource.Pixiv && movingHistoryState.value)
         ) return@LaunchedEffect
         session.finishLookup(pendingLookup, context, links, currentBackground)
-        if (links.isNullOrEmpty()) {
+        if (pendingConfiguration != null && links != null) {
+            if (links.size < pendingConfiguration.imageCount && warnedImageCounts.add(pendingConfiguration.id)) {
+                val warning = context.getString(
+                    R.string.browser_json_count_warning, pendingConfiguration.name, pendingConfiguration.imageCount, links.size,
+                )
+                Toast.makeText(context, warning, Toast.LENGTH_LONG).show()
+            }
+        } else if (links.isNullOrEmpty()) {
             val error = when (pendingLookup.source) {
                 is BrowserSource.Configuration -> R.string.browser_json_link_failed
                 is BrowserSource.Pixiv -> if (links == null) R.string.pixiv_lookup_failed else R.string.pixiv_lookup_artwork_unavailable
@@ -241,25 +249,7 @@ internal fun BrowserScreen(
         label = "Browser chrome background",
     ) { systemBarsVisible = it == 0f }
     ContentSystemBars(systemBarsVisible, active)
-    val save: (BrowserImage, GalleryAlbum) -> Unit = { image, album ->
-        val application = context.applicationContext
-        BrowserDownloadScope.launch {
-            try {
-                val saved = withContext(Dispatchers.IO) {
-                    try {
-                        gallery.addImage(album, image.file, image.name, image.mime)
-                    } catch (error: Exception) {
-                        if (error is CancellationException) throw error
-                        false
-                    }
-                }
-                val message = if (saved) R.string.browser_image_saved_to_gallery else R.string.browser_image_save_failed
-                Toast.makeText(application, message, Toast.LENGTH_SHORT).show()
-            } finally {
-                image.file.delete()
-            }
-        }
-    }
+    val duplicateCheck = rememberGalleryDuplicateCheck()
     val moveHistory: (BrowserHistoryMove) -> Boolean = moveHistory@{ move ->
         if (!isRouteActive() || capturingImage || galleryPage != null) return@moveHistory false
         val current = session.index
@@ -331,7 +321,7 @@ internal fun BrowserScreen(
         if (isRouteActive() && !movingHistoryState.value && !capturingImage && galleryPage == null && session.pendingLookup == null) {
             val next = when (source) {
                 is BrowserSource.Pixiv -> source
-                is BrowserSource.Configuration -> pickConfiguration()?.browserSource
+                is BrowserSource.Configuration -> pickConfiguration()?.let { BrowserSource.Configuration(it) }
             }
             if (next != null) session.load(context, next, webBackground.toArgb(), settings)
         }
@@ -375,7 +365,13 @@ internal fun BrowserScreen(
                             }
                             if (image == null) {
                                 Toast.makeText(context, R.string.browser_image_save_failed, Toast.LENGTH_SHORT).show()
-                            } else save(image, album)
+                            } else try {
+                                val saved = gallery.addImage(album, image.file, image.name, image.mime, duplicateCheck)
+                                val message = if (saved) R.string.browser_image_saved_to_gallery else R.string.browser_image_save_failed
+                                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                            } finally {
+                                image.file.delete()
+                            }
                         } finally {
                             capturingImage = false
                             downloadProgress = null
@@ -387,11 +383,10 @@ internal fun BrowserScreen(
     }
     if (active && downloadingImage) BrowserDownloadProgressDialog(downloadProgress)
 
-    val page = pages.getOrNull(session.index)
-    val precedingPageCount = pages.take(session.index).sumOf { it.historySize }
+    val page = entries.getOrNull(session.index)
+    val precedingPageCount = entries.subList(0, session.index.coerceAtMost(entries.size)).sumOf { it.historySize }
     val pagePosition = page?.let { precedingPageCount + it.historyIndex + 1 } ?: 0
-    val pageCount = pages.sumOf { it.historySize }
-    val awaitingJson = pendingLookup?.source is BrowserSource.Configuration
+    val pageCount = entries.sumOf { it.historySize }
     val refreshingPixiv = pendingLookup?.source is BrowserSource.Pixiv
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     var editingPage by remember(session) { mutableStateOf(false) }
@@ -463,8 +458,8 @@ internal fun BrowserScreen(
                                     BrowserButton(R.string.browser_previous_page, enabled = pagePosition > 1, grouped = true) { moveHistory(BrowserHistoryMove.Previous) }
                                     val position = stringResource(
                                         R.string.browser_page_count,
-                                        if (awaitingJson) precedingPageCount + (page?.historySize ?: 0) + 1 else pagePosition,
-                                        if (awaitingJson) pageCount + 1 else pageCount,
+                                        if (pendingConfiguration != null) precedingPageCount + (page?.historySize ?: 0) + 1 else pagePosition,
+                                        pageCount.toLong() + (pendingConfiguration?.imageCount ?: 0),
                                     )
                                     val positionModifier = Modifier.height(48.dp).clip(CircleShape).clickable(
                                         interactionSource = null, indication = null,

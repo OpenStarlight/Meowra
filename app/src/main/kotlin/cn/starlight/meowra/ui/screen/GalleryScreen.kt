@@ -479,12 +479,13 @@ internal fun GalleryAlbumScreen(
     }
 
     val resources = LocalResources.current
+    val duplicateCheck = rememberGalleryDuplicateCheck()
     val importPhotos: (List<Uri>) -> Unit = { photos ->
         if (photos.isNotEmpty() && !importing && canUseAlbum()) {
             importing = true
             scope.launch {
                 try {
-                    val count = store.importImages(album.id, photos)
+                    val count = store.importImages(album, photos, duplicateCheck)
                     if (count != photos.size) Toast.makeText(
                         context, resources.getString(R.string.gallery_import_result, count, photos.size), Toast.LENGTH_SHORT,
                     ).show()

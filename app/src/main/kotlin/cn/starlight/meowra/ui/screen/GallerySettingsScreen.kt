@@ -54,6 +54,7 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AppData
+import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.Layers
@@ -130,18 +131,25 @@ internal fun GallerySettingsContent(
 
     SettingGroup {
         SettingRow(
-            R.string.gallery_settings_mask_sensitive, 0, 3,
+            R.string.gallery_settings_mask_sensitive, 0, 4,
             icon = MiuixIcons.Symbol.Prohibit,
             summary = stringResource(R.string.gallery_settings_mask_sensitive_summary),
             checked = settings.maskSensitiveContent,
             onCheckedChange = { onSettingsChange(settings.copy(maskSensitiveContent = it)) },
+        )
+        SettingRow(
+            R.string.gallery_check_duplicates_on_save, 1, 4,
+            icon = MiuixIcons.Symbol.Copy,
+            summary = stringResource(R.string.gallery_check_duplicates_on_save_summary),
+            checked = settings.checkDuplicatesOnSave,
+            onCheckedChange = { onSettingsChange(settings.copy(checkDuplicatesOnSave = it)) },
         )
         SettingCombo(
             R.string.gallery_storage_position,
             if (hiddenStorage) listOf(stringResource(R.string.gallery_hidden_storage_location))
             else listOf(stringResource(R.string.gallery_storage_app), stringResource(R.string.gallery_storage_shared)),
             selected = if (!hiddenStorage && gallery.storageLocation == GalleryStorageLocation.Storage) 1 else 0,
-            index = 1, count = 3, glassBackdrop = glassBackdrop,
+            index = 2, count = 4, glassBackdrop = glassBackdrop,
             icon = MiuixIcons.Symbol.AppData,
             enabled = storageActionsEnabled,
             summary = stringResource(when {
@@ -153,7 +161,7 @@ internal fun GallerySettingsContent(
             requestStorageAction(if (index == GalleryStorageLocation.App.ordinal) GalleryStorageAction.UseApp else GalleryStorageAction.UseStorage)
         }
         SettingRow(
-            R.string.gallery_content_protection, 2, 3,
+            R.string.gallery_content_protection, 3, 4,
             icon = MiuixIcons.Symbol.PrivacySecurity,
             summary = stringResource(R.string.gallery_content_protection_summary),
             onClick = onOpenContentProtection,

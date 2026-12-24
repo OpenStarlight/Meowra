@@ -1,6 +1,5 @@
 package cn.starlight.meowra.ui
 
-import cn.starlight.meowra.browser.BrowserSource
 import kotlin.random.Random
 
 internal enum class ConfigurationReturnType { Image, Json }
@@ -14,10 +13,8 @@ internal data class ImageConfiguration(
     val returnType: ConfigurationReturnType = ConfigurationReturnType.Image,
     val imageLinkKey: String = "",
     val disableCache: Boolean = false,
-) {
-    val browserSource: BrowserSource.Configuration
-        get() = BrowserSource.Configuration(url, imageLinkKey.takeIf { returnType == ConfigurationReturnType.Json }, disableCache)
-}
+    val imageCount: Int = 1,
+)
 
 internal data class ConfigurationState(
     val items: List<ImageConfiguration> = emptyList(),

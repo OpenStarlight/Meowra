@@ -44,7 +44,9 @@ import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.GalleryAlbum
+import cn.starlight.meowra.ui.GalleryDuplicateCheck
 import cn.starlight.meowra.ui.GalleryStore
+import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.GalleryAlbumCover
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
@@ -52,6 +54,38 @@ import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassCardDefaults
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
+
+@Composable
+internal fun rememberGalleryDuplicateCheck(moving: Boolean = false): GalleryDuplicateCheck? {
+    val check = remember { GalleryDuplicateCheck() }
+    check.pending?.let { GalleryDuplicateDialog(it, moving) }
+    return if (LocalGallerySettings.current.checkDuplicatesOnSave) check else null
+}
+
+@Composable
+internal fun GalleryDuplicateDialog(request: GalleryDuplicateCheck.Request, moving: Boolean = false) {
+    val style = LocalMeowraStyle.current
+    val batch = request.total > 1
+    MeowraActionDialog(
+        title = stringResource(R.string.gallery_duplicate_save_title),
+        onDismiss = { request.keepDuplicates.cancel() },
+        confirmLabel = stringResource(when {
+            batch -> R.string.gallery_duplicate_import_all
+            moving -> R.string.gallery_duplicate_move_anyway
+            else -> R.string.gallery_duplicate_save_anyway
+        }),
+        onConfirm = { request.keepDuplicates.complete(true) },
+        extraActionLabel = if (request.duplicates < request.total) stringResource(R.string.gallery_duplicate_skip) else null,
+        onExtraAction = { request.keepDuplicates.complete(false) },
+    ) {
+        val message = when {
+            batch -> pluralStringResource(R.plurals.gallery_duplicate_import_message, request.duplicates, request.duplicates)
+            moving -> stringResource(R.string.gallery_duplicate_move_message)
+            else -> stringResource(R.string.gallery_duplicate_save_message)
+        }
+        Text(message, color = style.text, style = style.body)
+    }
+}
 
 @Composable
 internal fun GalleryDestinationDialog(

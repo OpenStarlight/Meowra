@@ -31,6 +31,7 @@ import cn.starlight.meowra.browser.resolvePixivOriginalLinks
 import cn.starlight.meowra.hook.HookSettings
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.GalleryAlbum
+import cn.starlight.meowra.ui.GalleryDuplicateCheck
 import cn.starlight.meowra.ui.GallerySettings
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.LocalGallerySettings
@@ -39,6 +40,7 @@ import cn.starlight.meowra.ui.ThemeMode
 import cn.starlight.meowra.ui.albumName
 import cn.starlight.meowra.ui.readPalette
 import cn.starlight.meowra.ui.screen.GalleryDestinationDialog
+import cn.starlight.meowra.ui.screen.GalleryDuplicateDialog
 import cn.starlight.meowra.ui.widget.BrowserDownloadProgressDialog
 import cn.starlight.meowra.ui.widget.EditorNameField
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
@@ -79,7 +81,10 @@ class PixivSaveActivity : ComponentActivity() {
         val themeMode = preferences.getString("theme_mode", null)
         val palette = preferences.readPalette()
         val scale = preferences.getInt("page_scale", 100).coerceIn(80, 110) / 100f
-        val gallerySettings = GallerySettings(maskSensitiveContent = preferences.getBoolean("gallery_mask_sensitive_content", false))
+        val gallerySettings = GallerySettings(
+            maskSensitiveContent = preferences.getBoolean("gallery_mask_sensitive_content", false),
+            checkDuplicatesOnSave = preferences.getBoolean("gallery_check_duplicates_on_save", true),
+        )
         val gallery = GalleryStore(applicationContext)
         val state = ViewModelProvider(this)[PixivSaveState::class.java]
         setContent {
@@ -110,8 +115,10 @@ class PixivSaveActivity : ComponentActivity() {
                 LocalGallerySettings provides gallerySettings,
             ) {
                 val dialog: @Composable () -> Unit = {
+                    val duplicate = state.duplicateCheck.pending
                     when {
                         !HookSettings.pixivEnabled -> LaunchedEffect(Unit) { finish() }
+                        duplicate != null -> GalleryDuplicateDialog(duplicate)
                         state.saving -> BrowserDownloadProgressDialog(state.progress)
                         creating -> {
                             val name = rememberTextFieldState()
@@ -156,7 +163,9 @@ class PixivSaveActivity : ComponentActivity() {
                                 else authentication.authenticate(getString(R.string.gallery_album_private)) { if (it) authorized() }
                             },
                             onSelect = { album ->
-                                if (HookSettings.pixivEnabled) state.save(gallery, album, pid, page, original, cacheDir)
+                                if (HookSettings.pixivEnabled) {
+                                    state.save(gallery, album, pid, page, original, cacheDir, gallerySettings.checkDuplicatesOnSave)
+                                }
                             },
                         )
                     }
@@ -176,6 +185,7 @@ class PixivSaveActivity : ComponentActivity() {
 }
 
 internal class PixivSaveState : ViewModel() {
+    val duplicateCheck = GalleryDuplicateCheck()
     var saving by mutableStateOf(false)
         private set
     var progress by mutableStateOf<Float?>(null)
@@ -183,9 +193,10 @@ internal class PixivSaveState : ViewModel() {
     var result by mutableStateOf<Boolean?>(null)
         private set
 
-    fun save(gallery: GalleryStore, album: GalleryAlbum, pid: Long, page: Int, original: URI?, cache: File) {
+    fun save(gallery: GalleryStore, album: GalleryAlbum, pid: Long, page: Int, original: URI?, cache: File, checkDuplicates: Boolean) {
         if (saving) return
         saving = true
+        progress = null
         viewModelScope.launch {
             result = try {
                 withContext(Dispatchers.IO) {
@@ -194,7 +205,9 @@ internal class PixivSaveState : ViewModel() {
                         val agent = System.getProperty("http.agent").orEmpty()
                         suspend fun saveImage(url: URI): Boolean? {
                             val type = downloadBrowserOriginal(url, agent, file, refererFix = true) { progress = it } ?: return null
-                            return HookSettings.pixivEnabled && gallery.addImage(album, file, url.path.substringAfterLast('/'), type)
+                            return HookSettings.pixivEnabled && gallery.addImage(
+                                album, file, url.path.substringAfterLast('/'), type, duplicateCheck.takeIf { checkDuplicates },
+                            )
                         }
                         original?.let { saveImage(it) }
                             ?: resolvePixivOriginalLinks(pid.toString(), agent)?.getOrNull(page)?.let { saveImage(URI(it)) }
@@ -204,7 +217,10 @@ internal class PixivSaveState : ViewModel() {
                     }
                 }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException) {
+                    saving = false
+                    throw error
+                }
                 false
             }
         }

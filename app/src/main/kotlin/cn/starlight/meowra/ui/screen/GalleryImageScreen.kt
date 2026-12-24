@@ -389,7 +389,9 @@ internal fun GalleryPictureActions(
 
     if (choosingDestination && onMoved != null && authorizeAlbum != null) {
         var destinationId by rememberSaveable(image.id) { mutableStateOf<String?>(null) }
-        GalleryDestinationDialog(
+        val moveScope = rememberCoroutineScope()
+        val duplicateCheck = rememberGalleryDuplicateCheck(moving = true)
+        if (duplicateCheck?.pending == null) GalleryDestinationDialog(
             store = store,
             authorizeAlbum = authorizeAlbum,
             selectedId = destinationId,
@@ -401,9 +403,9 @@ internal fun GalleryPictureActions(
             onSelect = { album ->
                 if (choosingDestination && !working && canUseAlbum()) {
                     working = true
-                    scope.launch {
+                    moveScope.launch {
                         try {
-                            val result = store.moveImage(albumId, image.id, album.id)
+                            val result = store.moveImage(albumId, image, album, duplicateCheck)
                             if (result != GalleryAlbumChangeResult.Failed) {
                                 choosingDestination = false
                                 if (result == GalleryAlbumChangeResult.CleanupPending) {

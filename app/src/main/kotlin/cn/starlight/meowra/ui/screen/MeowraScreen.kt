@@ -379,12 +379,11 @@ internal fun MeowraScreen(
     var editingPhotoId by rememberSaveable { mutableStateOf<String?>(null) }
     var savingGalleryCrop by remember { mutableStateOf(false) }
     var imageOriginalOrientation by rememberSaveable { mutableStateOf<Int?>(null) }
-    var browserUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    var browserImageLinkKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var browserDisableCache by rememberSaveable { mutableStateOf(false) }
+    var browserConfigurationId by rememberSaveable { mutableStateOf<String?>(null) }
+    val warnedImageCounts = rememberSaveable { hashSetOf<String>() }
     var browserPixivPid by rememberSaveable { mutableStateOf<String?>(null) }
     var browserAboveAlbumEditor by rememberSaveable { mutableStateOf(false) }
-    val browserOpen = browserUrl != null || browserPixivPid != null
+    val browserOpen = browserConfigurationId != null || browserPixivPid != null
     val composedBrowsers = remember { mutableStateListOf<BrowserRoute>() }
     var resetLaunchCountUntil by remember(page, browserOpen, launchCount) { mutableLongStateOf(0L) }
     val scope = rememberCoroutineScope()
@@ -456,7 +455,7 @@ internal fun MeowraScreen(
                 editingPhotoId?.let { add(GalleryCropRoute(albumId, it, photoEditor = true)) }
             }
             val source = browserPixivPid?.let { BrowserSource.Pixiv(it) }
-                ?: browserUrl?.let { BrowserSource.Configuration(it, browserImageLinkKey, browserDisableCache) }
+                ?: configurations.items.firstOrNull { it.id == browserConfigurationId }?.let { BrowserSource.Configuration(it) }
             if (albumEditorOpen && browserAboveAlbumEditor) add(GalleryAlbumEditorRoute(editingAlbumId))
             source?.let {
                 val route = BrowserRoute(it, BrowserSession(scope))
@@ -595,10 +594,7 @@ internal fun MeowraScreen(
     fun rememberBrowserRoute() {
         val index = stack.indexOfLast { it is BrowserRoute }
         val source = (stack.getOrNull(index) as? BrowserRoute)?.source
-        val configuration = source as? BrowserSource.Configuration
-        browserUrl = configuration?.url
-        browserImageLinkKey = configuration?.imageLinkKey
-        browserDisableCache = configuration?.disableCache == true
+        browserConfigurationId = (source as? BrowserSource.Configuration)?.item?.id
         browserPixivPid = (source as? BrowserSource.Pixiv)?.pid
         browserAboveAlbumEditor = index >= 0 && stack.take(index).any { it is GalleryAlbumEditorRoute }
     }
@@ -708,6 +704,7 @@ internal fun MeowraScreen(
                     description = rememberTextFieldState(initialText = configuration?.description.orEmpty()),
                     url = rememberTextFieldState(initialText = configuration?.url.orEmpty()),
                     weight = rememberSaveable { mutableIntStateOf(configuration?.weight ?: 100) },
+                    imageCount = rememberSaveable { mutableIntStateOf(configuration?.imageCount ?: 1) },
                     returnType = rememberSaveable { mutableStateOf(configuration?.returnType ?: ConfigurationReturnType.Image) },
                     imageLinkKey = rememberTextFieldState(initialText = configuration?.imageLinkKey.orEmpty()),
                     disableCache = rememberSaveable { mutableStateOf(configuration?.disableCache == true) },
@@ -844,7 +841,7 @@ internal fun MeowraScreen(
                                         navigate(MeowraPage.ConfigurationEditor)
                                     } else navigate(MeowraPage.Configurations)
                                 } else {
-                                    openBrowser(initialConfiguration.browserSource)
+                                    openBrowser(BrowserSource.Configuration(initialConfiguration))
                                 }
                             }
                         },
@@ -1404,7 +1401,7 @@ internal fun MeowraScreen(
                                 editorId, editorFields.name.text.toString(),
                                 editorFields.description.text.toString(), editorFields.url.text.toString(),
                                 editorFields.weight.intValue, editorFields.returnType.value, editorFields.imageLinkKey.text.toString(),
-                                editorFields.disableCache.value,
+                                editorFields.disableCache.value, editorFields.imageCount.intValue,
                             )
                             if (saved != configurations) onConfigurationsChange(saved)
                             navigate(MeowraMainPages[pager.currentPage])
@@ -1948,6 +1945,8 @@ internal fun MeowraScreen(
                 val album = gallery.albums.firstOrNull { it.id == route.albumId }
                 val close = { if (stack.lastOrNull() == route) onBack() }
                 showAlbumAccess(route, album, close) { album ->
+                    val cropScope = rememberCoroutineScope()
+                    val duplicateCheck = rememberGalleryDuplicateCheck()
                     val source = album.images.firstOrNull { it.id == route.imageId }
                     val editedImageName = if (route.photoEditor && source != null) {
                         stringResource(R.string.gallery_photo_edit_name, source.name.substringBeforeLast('.'))
@@ -1972,11 +1971,11 @@ internal fun MeowraScreen(
                                 val bitmap = image.bitmap
                                 if (bitmap != null && canViewAlbum(album, route) && stack.lastOrNull() == route && !savingGalleryCrop) {
                                     savingGalleryCrop = true
-                                    scope.launch {
+                                    cropScope.launch {
                                         try {
                                             if (route.photoEditor) {
                                                 val edited = if (source != null && editedImageName != null) {
-                                                    gallery.addEditedImage(route.albumId, source.id, crop, editedImageName)
+                                                    gallery.addEditedImage(album, source.id, crop, editedImageName, duplicateCheck)
                                                 } else null
                                                 if (edited == null) {
                                                     Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
@@ -2027,6 +2026,7 @@ internal fun MeowraScreen(
                 }
                 BrowserScreen(route.source, route.session, browserSettings, gallery,
                     lifecycle = activityLifecycle, pickConfiguration = { configurations.pickEnabled() }, showBackground = showContentArtwork,
+                    warnedImageCounts = warnedImageCounts,
                     highQualitySave = highQualitySave,
                     authorizeAlbum = ::authorizeAlbum,
                     isRouteActive = { stack.lastOrNull() === route },

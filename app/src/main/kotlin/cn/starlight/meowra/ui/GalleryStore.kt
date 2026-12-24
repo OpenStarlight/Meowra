@@ -19,6 +19,8 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.core.graphics.createBitmap
 import cn.starlight.meowra.util.SystemUtil
 import cn.starlight.meowra.util.gallery.GalleryEncryption
+import cn.starlight.meowra.util.gallery.GalleryFingerprints
+import cn.starlight.meowra.util.gallery.GalleryFingerprints.Fingerprint
 import cn.starlight.meowra.util.gallery.GalleryThumbnailCache
 import cn.starlight.meowra.util.gallery.RootGalleryFiles
 import cn.starlight.meowra.util.decodeImageBitmap
@@ -47,6 +49,7 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.UUID
+import java.util.WeakHashMap
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -90,6 +93,7 @@ internal data class GalleryImage(
     val sensitive: Boolean = false,
 ) {
     val encrypted = file.extension == GalleryEncryption.extension
+    val plainSize: Long? get() = if (encrypted || RootGalleryFiles.contains(file)) null else file.length().takeIf { it > 0 }
     val originalExtension: String get() = if (encrypted) {
         name.substringAfterLast('.', "").lowercase().takeIf { it != GalleryEncryption.extension && it.matches(Regex("[a-z0-9]{1,12}")) }
             ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.lowercase()?.takeIf { it.matches(Regex("[a-z0-9]{1,12}")) }
@@ -302,73 +306,207 @@ internal class GalleryStore(context: Context) {
         true
     }
 
-    suspend fun importImages(albumId: String, uris: List<Uri>): Int = access(0) {
-        appendImages(albumId) { encrypted ->
-            uris.distinct().forEach { uri ->
-                try {
-                    copyImage(uri, encrypted)?.let { add(it) }
-                } catch (exception: CancellationException) {
-                    throw exception
-                } catch (_: Exception) {}
+    suspend fun importImages(album: GalleryAlbum, uris: List<Uri>, check: GalleryDuplicateCheck?): Int = withContext(Dispatchers.IO) {
+        data class Photo(val uri: Uri, val name: String, val size: Long?)
+        val photos = uris.distinct().map { uri ->
+            currentCoroutineContext().ensureActive()
+            var name = uri.lastPathSegment.orEmpty().substringAfterLast('/')
+            var size: Long? = null
+            runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val title = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val bytes = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (title >= 0) name = cursor.getString(title) ?: name
+                        if (bytes >= 0 && !cursor.isNull(bytes)) size = cursor.getLong(bytes).takeIf { it > 0 }
+                    }
+                }
+            }
+            Photo(uri, name, size)
+        }
+        checkedWrite(album, photos, check, 0, Photo::size, { resolver.openInputStream(it.uri) }) { selected ->
+            appendImages(album.id) { encrypted ->
+                for (photo in selected) {
+                    try {
+                        copyImage(photo.name, resolver.getType(photo.uri), encrypted) { resolver.openInputStream(photo.uri) }?.let { add(it) }
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (_: Exception) {}
+                }
             }
         }
     }
 
-    suspend fun addImage(album: GalleryAlbum, source: File, name: String, mime: String): Boolean = access(false) {
-        if (albums.none { it.id == album.id && it.isPrivate == album.isPrivate }) return@access false
-        appendImages(album.id) { encrypted -> copyImage(name, mime, encrypted) { source.inputStream() }?.let { add(it) } } == 1
-    }
+    suspend fun addImage(album: GalleryAlbum, source: File, name: String, mime: String, check: GalleryDuplicateCheck?): Boolean =
+        checkedWrite(album, listOf(source), check, false, { it.length() }, { it.inputStream() }) {
+            appendImages(album.id) { encrypted -> copyImage(name, mime, encrypted) { source.inputStream() }?.let { add(it) } } == 1
+        }
 
-    suspend fun addEditedImage(albumId: String, imageId: String, crop: BackgroundCrop, name: String): GalleryImage? {
-        val caller = currentCoroutineContext()
-        return access(null) {
-            val album = state.value.orEmpty().find { it.id == albumId } ?: return@access null
-            val source = album.images.find { it.id == imageId } ?: return@access null
-            val id = UUID.randomUUID().toString()
-            val file = newImageFile(imageDirectory, id, "png", album.isPrivate)
-            var saved = false
-            try {
-                try {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    openGalleryImage(source).use { BitmapFactory.decodeStream(it, null, bounds) }
-                    val runtime = Runtime.getRuntime()
-                    val availableBytes = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
-                    // 给解码、裁剪输出和编码过程预留内存
-                    val pixelBudget = (availableBytes - 8L * 1024 * 1024).coerceAtLeast(0) / 16
-                    if (pixelBudget < 1) return@access null
-                    val maxSize = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                        val scale = sqrt(pixelBudget.toDouble() / (bounds.outWidth.toLong() * bounds.outHeight)).coerceAtMost(1.0)
-                        (maxOf(bounds.outWidth, bounds.outHeight) * scale).toInt().coerceAtLeast(1)
-                    } else 2560
-                    val image = decodeImageBitmap(source, maxSize) ?: return@access null
-                    try {
-                        val aspect = crop.ratio.aspect.takeIf { it > 0f } ?: crop.imageAspect(image)
-                        val area = crop.selection ?: crop.area(image, aspect)
-                        val rotated = crop.turns % 2 != 0
-                        val width = (area.width * if (rotated) image.height else image.width).roundToInt().coerceAtLeast(1)
-                        val height = (area.height * if (rotated) image.width else image.height).roundToInt().coerceAtLeast(1)
-                        val bitmap = createBitmap(width, height)
-                        try {
-                            crop.drawArea(Canvas(bitmap), image, width.toFloat(), height.toFloat(), area, Paint(Paint.FILTER_BITMAP_FLAG))
-                            writeImage(file) { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException() }
-                        } finally {
-                            bitmap.recycle()
+    private suspend fun <T, R> checkedWrite(
+        album: GalleryAlbum, items: List<T>, check: GalleryDuplicateCheck?, failure: R,
+        size: (T) -> Long?, open: (T) -> InputStream?, write: (List<T>) -> R,
+    ): R {
+        var selected = items
+        var checked: GalleryAlbum? = null
+        while (true) {
+            var duplicates = emptySet<T>()
+            val result = access(failure) {
+                val target = albums.find { it.id == album.id && it.isPrivate == album.isPrivate } ?: return@access failure
+                val caller = currentCoroutineContext()
+                if (check != null && target !== checked && (selected.size > 1 || target.images.isNotEmpty())) {
+                    val reader = GalleryFingerprints(caller)
+                    val lengths = if (storageLocation == GalleryStorageLocation.Hidden || target.images.any { it.encrypted }) null else {
+                        target.images.associateWith {
+                            caller.ensureActive()
+                            it.file.length()
                         }
-                    } finally {
-                        image.recycle()
                     }
-                } catch (_: OutOfMemoryError) {
-                    return@access null
+                    val match = reader.match(selected, lengths?.values, size, open) { wanted ->
+                        val sizes = wanted.mapTo(hashSetOf()) { it.size }
+                        val candidates = if (lengths == null) target.images else target.images.filter { lengths.getValue(it) in sizes }
+                        fingerprints(candidates, reader, wanted).values
+                    }
+                    selected = match.available
+                    duplicates = match.duplicates
+                    checked = target
+                    if (selected.isEmpty() || duplicates.isNotEmpty()) return@access failure
                 }
                 caller.ensureActive()
-                GalleryImage(id, imageName(name, "png"), "image/png", file, false, System.currentTimeMillis(),
-                    sensitive = source.sensitive).also { edited ->
-                    updateAlbum(albumId) { it.copy(imagesInStorageOrder = listOf(edited) + it.imagesInStorageOrder) }
-                    saved = true
-                }
-            } finally {
-                if (!saved) runCatching { deleteFile(file) }
+                write(selected)
             }
+            if (check == null || duplicates.isEmpty()) return result
+            // 弹窗期间释放图库锁，回来后只在目标相册已变化时重查
+            if (!check.confirm(duplicates.size, selected.size)) selected = selected.filterNot { it in duplicates }
+        }
+    }
+
+    private fun fingerprints(
+        candidates: List<GalleryImage>, reader: GalleryFingerprints, wanted: Set<Fingerprint>? = null,
+    ): Map<String, Fingerprint> {
+        val hidden = storageLocation == GalleryStorageLocation.Hidden
+        val remaining = wanted?.toMutableSet()
+        val hashes = mutableMapOf<String, Fingerprint>()
+        for (batch in candidates.chunked(32)) {
+            reader.caller.ensureActive()
+            val unread = if (remaining == null) batch else batch.filter { image ->
+                val cached = storage.protectedHashes[image.file] ?: return@filter true
+                if (!hidden && (image.file.lastModified() != cached.modified || image.file.length() != cached.size)) return@filter true
+                hashes[image.id] = cached.hash
+                remaining.remove(cached.hash)
+                false
+            }
+            if (remaining?.isEmpty() == true) break
+            if (hidden && unread.isNotEmpty()) {
+                val byFile = unread.associateBy { it.file }
+                try {
+                    RootGalleryFiles.readFiles(byFile.keys) { file, raw ->
+                        reader.caller.ensureActive()
+                        val image = byFile.getValue(file)
+                        hashes[image.id] = (if (image.encrypted) GalleryEncryption.open(raw) else raw).use(reader::read)
+                    }
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (_: Exception) {
+                    // 批量读取中断时，剩余图片逐张重试
+                }
+            }
+            for (image in unread) {
+                reader.caller.ensureActive()
+                try {
+                    val hash = hashes[image.id] ?: openGalleryImage(image).use(reader::read)
+                    hashes[image.id] = hash
+                    if (hidden || image.encrypted) {
+                        storage.protectedHashes[image.file] = if (hidden) CachedFingerprint(hash)
+                        else CachedFingerprint(hash, image.file.lastModified(), image.file.length())
+                    }
+                    if (remaining != null && remaining.remove(hash) && remaining.isEmpty()) return hashes
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (_: Exception) {
+                    continue
+                }
+            }
+        }
+        return hashes
+    }
+
+    suspend fun addEditedImage(
+        destination: GalleryAlbum, imageId: String, crop: BackgroundCrop, name: String, check: GalleryDuplicateCheck?,
+    ): GalleryImage? = withContext(Dispatchers.IO) {
+        val albumId = destination.id
+        val caller = currentCoroutineContext()
+        var temporary: File? = null
+        try {
+            val edited = access<GalleryImage?>(null) {
+                val album = albums.find { it.id == albumId && it.isPrivate == destination.isPrivate } ?: return@access null
+                val source = album.images.find { it.id == imageId } ?: return@access null
+                val id = UUID.randomUUID().toString()
+                val file = if (check == null) newImageFile(imageDirectory, id, "png", album.isPrivate) else {
+                    val protect = album.isPrivate || album.sensitive || source.sensitive || storageLocation == GalleryStorageLocation.Hidden
+                    newImageFile(application.cacheDir.canonicalFile, id, "png", protect).also { temporary = it }
+                }
+                var saved = false
+                try {
+                    try {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        openGalleryImage(source).use { BitmapFactory.decodeStream(it, null, bounds) }
+                        val runtime = Runtime.getRuntime()
+                        val availableBytes = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+                        // 给解码、裁剪输出和编码过程预留内存
+                        val pixelBudget = (availableBytes - 8L * 1024 * 1024).coerceAtLeast(0) / 16
+                        if (pixelBudget < 1) return@access null
+                        val maxSize = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                            val scale = sqrt(pixelBudget.toDouble() / (bounds.outWidth.toLong() * bounds.outHeight)).coerceAtMost(1.0)
+                            (maxOf(bounds.outWidth, bounds.outHeight) * scale).toInt().coerceAtLeast(1)
+                        } else 2560
+                        val image = decodeImageBitmap(source, maxSize) ?: return@access null
+                        try {
+                            val aspect = crop.ratio.aspect.takeIf { it > 0f } ?: crop.imageAspect(image)
+                            val area = crop.selection ?: crop.area(image, aspect)
+                            val rotated = crop.turns % 2 != 0
+                            val width = (area.width * if (rotated) image.height else image.width).roundToInt().coerceAtLeast(1)
+                            val height = (area.height * if (rotated) image.width else image.height).roundToInt().coerceAtLeast(1)
+                            val bitmap = createBitmap(width, height)
+                            try {
+                                crop.drawArea(Canvas(bitmap), image, width.toFloat(), height.toFloat(), area, Paint(Paint.FILTER_BITMAP_FLAG))
+                                writeImage(file) { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException() }
+                            } finally {
+                                bitmap.recycle()
+                            }
+                        } finally {
+                            image.recycle()
+                        }
+                    } catch (_: OutOfMemoryError) {
+                        return@access null
+                    }
+                    caller.ensureActive()
+                    GalleryImage(id, imageName(name, "png"), "image/png", file, false, System.currentTimeMillis(),
+                        sensitive = source.sensitive).also { image ->
+                        if (check == null) updateAlbum(albumId) { it.copy(imagesInStorageOrder = listOf(image) + it.imagesInStorageOrder) }
+                        saved = true
+                    }
+                } finally {
+                    if (!saved) runCatching { deleteFile(file) }
+                }
+            }
+            if (check == null || edited == null) return@withContext edited
+            checkedWrite<GalleryImage, GalleryImage?>(
+                destination, listOf(edited), check, null, GalleryImage::plainSize, ::openGalleryImage,
+            ) {
+                val source = albums.first { it.id == albumId }.images.find { it.id == imageId } ?: return@checkedWrite null
+                val file = newImageFile(imageDirectory, edited.id, "png", destination.isPrivate)
+                val copy = edited.copy(file = file, sensitive = source.sensitive)
+                appendImages(albumId) {
+                    writeAtomically(file) { output ->
+                        val input = if (copy.encrypted == edited.encrypted) edited.file.inputStream() else openGalleryImage(edited)
+                        input.use { if (it.copyTo(output) == 0L) throw IOException() }
+                    }
+                    add(copy)
+                }
+                copy
+            }
+        } finally {
+            temporary?.delete()
         }
     }
 
@@ -426,16 +564,20 @@ internal class GalleryStore(context: Context) {
     }
 
     suspend fun moveImage(
-        sourceAlbumId: String, imageId: String, targetAlbumId: String,
-    ): GalleryAlbumChangeResult = access(GalleryAlbumChangeResult.Failed) {
-        if (sourceAlbumId == targetAlbumId) return@access GalleryAlbumChangeResult.Failed
+        sourceAlbumId: String, sourceImage: GalleryImage, destination: GalleryAlbum, check: GalleryDuplicateCheck?,
+    ): GalleryAlbumChangeResult = checkedWrite(
+        destination, listOf(sourceImage), check, GalleryAlbumChangeResult.Failed, GalleryImage::plainSize, ::openGalleryImage,
+    ) {
+        val imageId = sourceImage.id
+        val targetAlbumId = destination.id
+        if (sourceAlbumId == targetAlbumId) return@checkedWrite GalleryAlbumChangeResult.Failed
         val current = state.value.orEmpty()
-        val source = current.find { it.id == sourceAlbumId } ?: return@access GalleryAlbumChangeResult.Failed
-        val target = current.find { it.id == targetAlbumId } ?: return@access GalleryAlbumChangeResult.Failed
-        val image = source.imagesInStorageOrder.find { it.id == imageId } ?: return@access GalleryAlbumChangeResult.Failed
-        if (target.imagesInStorageOrder.any { it.id == imageId }) return@access GalleryAlbumChangeResult.Failed
+        val source = current.find { it.id == sourceAlbumId } ?: return@checkedWrite GalleryAlbumChangeResult.Failed
+        val target = current.find { it.id == targetAlbumId } ?: return@checkedWrite GalleryAlbumChangeResult.Failed
+        val image = source.imagesInStorageOrder.find { it.id == imageId && it.file == sourceImage.file } ?: return@checkedWrite GalleryAlbumChangeResult.Failed
+        if (target.imagesInStorageOrder.any { it.id == imageId }) return@checkedWrite GalleryAlbumChangeResult.Failed
         val file = galleryChild(imageDirectory, image.file.name)
-        if (file != image.file || !isRegularFile(file)) return@access GalleryAlbumChangeResult.Failed
+        if (file != image.file || !isRegularFile(file)) return@checkedWrite GalleryAlbumChangeResult.Failed
 
         val remaining = source.withoutImages(setOf(imageId)).shuffleAfterCountChange(source.imagesInStorageOrder.size)
         val replacements = mutableMapOf<GalleryImage, GalleryImage>()
@@ -482,50 +624,7 @@ internal class GalleryStore(context: Context) {
             val counts = sizes.values.groupingBy { it }.eachCount()
             images.filter { sizes.getValue(it).let { size -> size == 0L || counts.getValue(size) > 1 } }
         }
-        val buffer = ByteArray(64 * 1024)
-        val digest = MessageDigest.getInstance("SHA-256")
-        fun fingerprint(input: InputStream): String {
-            digest.reset()
-            var size = 0L
-            while (true) {
-                caller.ensureActive()
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-                size += count
-            }
-            if (size == 0L) throw IOException()
-            return "$size:${encodeHash(digest.digest())}"
-        }
-        val hashes = mutableMapOf<String, String>()
-        for (batch in candidates.chunked(32)) {
-            caller.ensureActive()
-            if (hidden) {
-                val byFile = batch.associateBy { it.file }
-                try {
-                    RootGalleryFiles.readFiles(byFile.keys) { file, raw ->
-                        caller.ensureActive()
-                        val image = byFile.getValue(file)
-                        hashes[image.id] = (if (image.encrypted) GalleryEncryption.open(raw) else raw).use(::fingerprint)
-                    }
-                } catch (exception: CancellationException) {
-                    throw exception
-                } catch (_: Exception) {
-                    // 批量读取中断时，剩余图片逐张重试
-                }
-            }
-            for (image in batch) {
-                if (image.id in hashes) continue
-                caller.ensureActive()
-                try {
-                    hashes[image.id] = openGalleryImage(image).use(::fingerprint)
-                } catch (exception: CancellationException) {
-                    throw exception
-                } catch (_: Exception) {
-                    continue
-                }
-            }
-        }
+        val hashes = fingerprints(candidates, GalleryFingerprints(caller))
         if (images.isNotEmpty() && candidates.size == images.size && hashes.isEmpty()) return@access null
         val groups = hashes.keys.groupBy { hashes.getValue(it) }.values.filter { it.size > 1 }
         GalleryDuplicates(groups, candidates.size - hashes.size)
@@ -1029,17 +1128,6 @@ internal class GalleryStore(context: Context) {
         return images.size
     }
 
-    private fun copyImage(uri: Uri, encrypted: Boolean): GalleryImage? {
-        val displayName = runCatching {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
-            }
-        }.getOrNull()
-        val name = displayName ?: uri.lastPathSegment.orEmpty().substringAfterLast('/')
-        return copyImage(name, resolver.getType(uri), encrypted) { resolver.openInputStream(uri) }
-    }
-
     private fun copyImage(name: String, mime: String?, encrypted: Boolean, open: () -> InputStream?): GalleryImage? {
         val map = MimeTypeMap.getSingleton()
         val originalExtension = name.substringAfterLast('.', "").lowercase()
@@ -1281,7 +1369,10 @@ internal class GalleryStore(context: Context) {
         return "$base.$extension"
     }
 
+    private data class CachedFingerprint(val hash: Fingerprint, val modified: Long = 0, val size: Long = 0)
+
     private class StoreState(location: GalleryStorageLocation) {
+        val protectedHashes = WeakHashMap<File, CachedFingerprint>()
         var rootAvailable: Boolean? = null
         var migrationRecovery: Boolean? = null
         var encryptionUpgradePending = false

@@ -68,7 +68,8 @@ internal suspend fun resolvePixivOriginalLinks(pid: String, userAgent: String): 
                     val pages = response.getJSONArray("body")
                     val originals = ArrayList<String>(pages.length())
                     for (index in 0 until pages.length()) {
-                        val uri = URI(pages.getJSONObject(index).getJSONObject("urls").getString("original"))
+                        val original = pages.getJSONObject(index).getJSONObject("urls").getString("original")
+                        val uri = browserJsonHttpUri(original) ?: return@withContext null
                         if (!uri.isPixivOriginal()) return@withContext null
                         originals.add(uri.toASCIIString())
                     }

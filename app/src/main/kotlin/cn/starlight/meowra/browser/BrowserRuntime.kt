@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.core.graphics.createBitmap
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -48,16 +49,11 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import cn.starlight.meowra.R
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
-
-internal val BrowserDownloadScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
 internal data class BrowserSettings(
     val swapButtons: Boolean = false,
@@ -535,6 +531,7 @@ internal class BrowserPage(
     coverInitialLoad: Boolean = true,
     testMode: Boolean = false,
     val pixivOriginal: String? = null,
+    initialUrl: String? = pixivOriginal,
     onRendererGone: (BrowserPage) -> Unit,
 ) {
     private var appliedBackgroundColor = backgroundColor
@@ -552,7 +549,6 @@ internal class BrowserPage(
     private var rendering = true
     private var preRaster = false
     private var arrivalCover: ColorDrawable? = null
-    private val cacheDir = context.cacheDir
     private val closed = AtomicBoolean(false)
     private val bypassCache = testMode || settings.disableCache
     private val refererFix = settings.refererFix || pixivOriginal != null
@@ -569,13 +565,24 @@ internal class BrowserPage(
         WebView(context).also { view ->
             view.setBackgroundColor(appliedBackgroundColor)
             configureView(view, context, settings, coverInitialLoad, testMode, onRendererGone)
-            pixivOriginal?.let { loadIntoView(view, it, SystemClock.elapsedRealtime()) }
+            initialUrl?.let { loadIntoView(view, it, SystemClock.elapsedRealtime()) }
         }
     }
     val view: WebView by webView
 
     init {
-        if (pixivOriginal == null) webView.value
+        if (initialUrl == null) webView.value
+    }
+
+    @MainThread
+    suspend fun preload() {
+        if (closed.get() || webView.isInitialized()) return
+        // 分帧创建远页，不等待其他页面的网络响应
+        withFrameNanos {}
+        if (!closed.get() && !webView.isInitialized()) {
+            webView.value
+            setRendering(false)
+        }
     }
 
     private fun configureView(
@@ -920,7 +927,7 @@ internal class BrowserPage(
         val request = navigation
         val url = view.url ?: return null
         val host = view.parent as? BrowserHost ?: return null
-        return view.captureBrowserImage(cacheDir, highQualitySave, refererFix, onDownloadProgress, onDownloadFinished, pixivOriginal) {
+        return view.captureBrowserImage(view.context.cacheDir, highQualitySave, refererFix, onDownloadProgress, onDownloadFinished, pixivOriginal) {
             !closed.get() && mayReveal && arrivalCover == null && navigation == request && view.url == url &&
                 view.isAttachedToWindow && host.activePage === view && isSelected()
         }

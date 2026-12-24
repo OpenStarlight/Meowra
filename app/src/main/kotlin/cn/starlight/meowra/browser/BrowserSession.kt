@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import cn.starlight.meowra.ui.ConfigurationReturnType
+import cn.starlight.meowra.ui.ImageConfiguration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -15,7 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 
 internal sealed interface BrowserSource {
-    data class Configuration(val url: String, val imageLinkKey: String?, val disableCache: Boolean) : BrowserSource
+    data class Configuration(val item: ImageConfiguration) : BrowserSource
     data class Pixiv(val pid: String) : BrowserSource
 }
 
@@ -44,20 +46,19 @@ internal class BrowserSession(private val scope: CoroutineScope) {
     fun load(context: Context, source: BrowserSource, backgroundColor: Int, settings: BrowserSettings) {
         if (closed || pendingLookup != null) return
         val startedAt = SystemClock.elapsedRealtime()
-        val pageSettings = if (source is BrowserSource.Configuration && source.disableCache) {
-            settings.copy(disableCache = true)
-        } else settings
-        if (source is BrowserSource.Configuration && source.imageLinkKey == null) {
-            openPage(context, source.url, backgroundColor, pageSettings, startedAt)
+        val configuration = (source as? BrowserSource.Configuration)?.item
+        val pageSettings = if (configuration?.disableCache == true) settings.copy(disableCache = true) else settings
+        if (configuration?.returnType == ConfigurationReturnType.Image) {
+            openPages(context, listOf(configuration.url), backgroundColor, pageSettings, startedAt)
             return
         }
         val result = scope.async(start = CoroutineStart.UNDISPATCHED) {
             try {
                 when (source) {
-                    is BrowserSource.Configuration -> resolveBrowserJsonLink(
-                        source.url, checkNotNull(source.imageLinkKey),
+                    is BrowserSource.Configuration -> resolveBrowserJsonLinks(
+                        source.item.url, source.item.imageLinkKey, source.item.imageCount,
                         pageSettings.userAgent.header ?: BrowserWarmup.defaultUserAgent(context), pageSettings.disableCache,
-                    )?.let { listOf(it) }
+                    )
                     is BrowserSource.Pixiv -> resolvePixivOriginalLinks(source.pid, settings.userAgent.header ?: "Mozilla/5.0")
                 }
             } catch (error: Exception) {
@@ -84,7 +85,7 @@ internal class BrowserSession(private val scope: CoroutineScope) {
             preparedPage?.close()
             preparedPage = null
         } else if (request.source is BrowserSource.Configuration) {
-            openPage(context, links.first(), backgroundColor, request.settings, request.startedAt)
+            openPages(context, links, backgroundColor, request.settings, request.startedAt)
         } else {
             val visibleLinks = links.filterNot { it in discardedPixivOriginals }
             val selected = pages.getOrNull(index)
@@ -106,14 +107,20 @@ internal class BrowserSession(private val scope: CoroutineScope) {
         }
     }
 
-    private fun openPage(context: Context, url: String, backgroundColor: Int, settings: BrowserSettings, startedAt: Long) {
+    private fun openPages(context: Context, links: List<String>, backgroundColor: Int, settings: BrowserSettings, startedAt: Long) {
         val first = pages.isEmpty()
         val next = if (first) 0 else index + 1
         val page = preparedPage ?: BrowserPage(context, backgroundColor, settings, first, onRendererGone = ::onRendererGone)
         preparedPage = null
-        pages.add(next, page)
+        if (links.size == 1) pages.add(next, page) else {
+            pages.addAll(next, links.mapIndexed { position, url ->
+                if (position == 0) page else BrowserPage(
+                    context, backgroundColor, settings, coverInitialLoad = false, initialUrl = url, onRendererGone = ::onRendererGone,
+                )
+            })
+        }
         index = next
-        page.load(url, startedAt)
+        page.load(links.first(), startedAt)
     }
 
     private fun onRendererGone(failed: BrowserPage) {

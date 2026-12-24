@@ -161,44 +161,14 @@ internal fun SettingSlider(
         }
     }
     if (showValueDialog) {
-        val input = rememberTextFieldState(initialText = draft.roundToInt().toString())
-        val inputValue = input.text.toString().toIntOrNull()
-        val inputValid = inputValue != null && inputValue.toFloat() in range
-        val dismiss = { showValueDialog = false }
-        val applyValue = {
-            if (inputValid) {
-                draft = inputValue.toFloat()
-                onChange(inputValue)
-                showValueDialog = false
-            }
-        }
-        val keyboard = KeyboardOptions(keyboardType = if (range.start < 0f) KeyboardType.Text else KeyboardType.Number)
-        val dialogTitle = stringResource(R.string.setting_value_dialog_title, label)
-        val rangeHint = stringResource(R.string.setting_value_dialog_range, range.start.roundToInt(), range.endInclusive.roundToInt())
-        val applyLabel = stringResource(R.string.palette_apply)
-        MeowraActionDialog(
-            title = dialogTitle, onDismiss = dismiss, confirmLabel = applyLabel,
-            canConfirm = inputValid, onConfirm = applyValue,
+        val bounds = range.start.roundToInt()..range.endInclusive.roundToInt()
+        SettingValueDialog(
+            label, draft.roundToInt(), bounds, stringResource(R.string.setting_value_dialog_range, bounds.first, bounds.last),
+            onDismiss = { showValueDialog = false },
         ) {
-            if (material) {
-                OutlinedTextField(
-                    state = input, modifier = Modifier.fillMaxWidth(), label = { Text(label) },
-                    keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine, isError = !inputValid,
-                    supportingText = { Text(rangeHint) },
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        GlassTextField(
-                            input, Modifier.fillMaxWidth(), colors = os4TextFieldColors(), label = label,
-                            keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine,
-                        )
-                    } else {
-                        MiuixTextField(input, Modifier.fillMaxWidth(), label = label, keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine)
-                    }
-                    MiuixText(rangeHint, style = style.caption, color = if (inputValid) summaryColor else MiuixTheme.colorScheme.error)
-                }
-            }
+            draft = it.toFloat()
+            onChange(it)
+            showValueDialog = false
         }
     }
     if (material) {
@@ -209,4 +179,43 @@ internal fun SettingSlider(
             content = content,
         )
     } else Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) { content() }
+}
+
+@Composable
+internal fun SettingValueDialog(
+    label: String, value: Int, range: IntRange, rangeHint: String, onDismiss: () -> Unit, onApply: (Int) -> Unit,
+) {
+    val style = LocalMeowraStyle.current
+    val material = style.appearance == Appearance.Material
+    val summaryColor = if (material) style.secondaryText else MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val input = rememberTextFieldState(initialText = value.toString())
+    val inputValue = input.text.toString().toIntOrNull()
+    val inputValid = inputValue != null && inputValue in range
+    val keyboard = KeyboardOptions(keyboardType = if (range.first < 0) KeyboardType.Text else KeyboardType.Number)
+    val dialogTitle = stringResource(R.string.setting_value_dialog_title, label)
+    val applyLabel = stringResource(R.string.palette_apply)
+    MeowraActionDialog(
+        title = dialogTitle, onDismiss = onDismiss, confirmLabel = applyLabel,
+        canConfirm = inputValid, onConfirm = { if (inputValid) onApply(inputValue) },
+    ) {
+        if (material) {
+            OutlinedTextField(
+                state = input, modifier = Modifier.fillMaxWidth(), label = { Text(label) },
+                keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine, isError = !inputValid,
+                supportingText = { Text(rangeHint) },
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    GlassTextField(
+                        input, Modifier.fillMaxWidth(), colors = os4TextFieldColors(), label = label,
+                        keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine,
+                    )
+                } else {
+                    MiuixTextField(input, Modifier.fillMaxWidth(), label = label, keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine)
+                }
+                MiuixText(rangeHint, style = style.caption, color = if (inputValid) summaryColor else MiuixTheme.colorScheme.error)
+            }
+        }
+    }
 }

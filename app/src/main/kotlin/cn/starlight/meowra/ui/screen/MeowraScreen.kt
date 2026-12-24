@@ -112,6 +112,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -174,6 +175,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.Lock
 import top.yukonga.miuix.kmp.icon.symbol.Next
+import top.yukonga.miuix.kmp.icon.symbol.OpenWithOtherApp
 import top.yukonga.miuix.kmp.icon.symbol.Rocket
 import top.yukonga.miuix.kmp.icon.symbol.Slideshow
 import top.yukonga.miuix.kmp.icon.symbol.Sort2
@@ -214,6 +216,7 @@ private data object BrowserSettingsRoute : NavKey
 private data object GallerySettingsRoute : NavKey
 private data object GalleryContentProtectionRoute : NavKey
 private data object ExtensionSettingsRoute : NavKey
+private data object HookSettingsRoute : NavKey
 private data object ConfigurationEditorRoute : NavKey
 private class ConfigurationTestRoute(val url: String) : NavKey {
     val contentKey = "configuration-test:${UUID.randomUUID()}"
@@ -440,6 +443,7 @@ internal fun MeowraScreen(
             MeowraPage.GallerySettings -> navBackStackOf(MainRoute, GallerySettingsRoute)
             MeowraPage.GalleryContentProtection -> navBackStackOf(MainRoute, GallerySettingsRoute, GalleryContentProtectionRoute)
             MeowraPage.ExtensionSettings -> navBackStackOf(MainRoute, ExtensionSettingsRoute)
+            MeowraPage.HookSettings -> navBackStackOf(MainRoute, HookSettingsRoute)
             MeowraPage.ConfigurationEditor -> navBackStackOf(MainRoute, ConfigurationEditorRoute)
             MeowraPage.Home, MeowraPage.Configurations, MeowraPage.Gallery, MeowraPage.Settings, MeowraPage.GalleryAlbumEditor ->
                 navBackStackOf(MainRoute)
@@ -472,7 +476,8 @@ internal fun MeowraScreen(
         MeowraPage.ConfigurationEditor -> MeowraPage.Configurations.ordinal
         MeowraPage.GalleryAlbumEditor -> MeowraPage.Gallery.ordinal
         MeowraPage.Theme, MeowraPage.About, MeowraPage.References, MeowraPage.BrowserSettings,
-        MeowraPage.GallerySettings, MeowraPage.GalleryContentProtection, MeowraPage.ExtensionSettings -> MeowraPage.Settings.ordinal
+        MeowraPage.GallerySettings, MeowraPage.GalleryContentProtection, MeowraPage.ExtensionSettings,
+        MeowraPage.HookSettings -> MeowraPage.Settings.ordinal
         else -> if (openAlbumId != null) MeowraPage.Gallery.ordinal else page.ordinal
     }) { MeowraMainPages.size }
     val openAlbumEditor: (String?, ((GalleryAlbum) -> Unit)?) -> Unit = { albumId, onCreated ->
@@ -528,6 +533,8 @@ internal fun MeowraScreen(
     }
     var requestedTab by remember(pager) { mutableStateOf<Int?>(null) }
     val albumGridState = rememberLazyGridState()
+    val windowSize = LocalWindowInfo.current.containerSize
+    val photoSize = (windowSize.width / 4).coerceIn(192, 384)
     val selectTab: (Int) -> Unit = remember(pager, scope) {
         var pending: Job? = null
         val select: (Int) -> Unit = { target ->
@@ -559,6 +566,7 @@ internal fun MeowraScreen(
             MeowraPage.GallerySettings -> GallerySettingsRoute
             MeowraPage.GalleryContentProtection -> GalleryContentProtectionRoute
             MeowraPage.ExtensionSettings -> ExtensionSettingsRoute
+            MeowraPage.HookSettings -> HookSettingsRoute
             MeowraPage.ConfigurationEditor -> ConfigurationEditorRoute
             MeowraPage.Home, MeowraPage.Configurations, MeowraPage.Gallery, MeowraPage.Settings, MeowraPage.GalleryAlbumEditor -> null
         }
@@ -577,7 +585,8 @@ internal fun MeowraScreen(
         }
         selectTab(when (destination) {
             MeowraPage.Theme, MeowraPage.About, MeowraPage.References, MeowraPage.BrowserSettings,
-            MeowraPage.GallerySettings, MeowraPage.GalleryContentProtection, MeowraPage.ExtensionSettings -> MeowraPage.Settings.ordinal
+            MeowraPage.GallerySettings, MeowraPage.GalleryContentProtection, MeowraPage.ExtensionSettings,
+            MeowraPage.HookSettings -> MeowraPage.Settings.ordinal
             MeowraPage.ConfigurationEditor -> pager.currentPage
             MeowraPage.GalleryAlbumEditor -> MeowraPage.Gallery.ordinal
             else -> destination.ordinal
@@ -934,6 +943,7 @@ internal fun MeowraScreen(
                         onHiddenGalleryStorageChange, onGallerySettingsChange, onHighQualitySaveChange,
                         onRefererFixChange = { onBrowserSettingsChange(browserSettings.copy(refererFix = it)) },
                     )
+                    MeowraPage.HookSettings -> HookSettingsContent()
                     MeowraPage.Settings -> {
                         SettingGroup {
                             val count = 3
@@ -993,10 +1003,23 @@ internal fun MeowraScreen(
                         }
                         SettingGroup {
                             SettingRow(
-                                R.string.extension_settings, 0, 1,
+                                R.string.extension_settings, 0, 2,
                                 icon = MiuixIcons.Symbol.Rocket,
                                 summary = stringResource(R.string.extension_settings_summary),
                                 onClick = { navigate(MeowraPage.ExtensionSettings) },
+                                trailing = {
+                                    Symbol(
+                                        MiuixIcons.Symbol.Next, null,
+                                        Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
+                                        tint = secondaryText,
+                                    )
+                                },
+                            )
+                            SettingRow(
+                                R.string.hook_settings, 1, 2,
+                                icon = MiuixIcons.Symbol.OpenWithOtherApp,
+                                summary = stringResource(R.string.hook_settings_summary),
+                                onClick = { navigate(MeowraPage.HookSettings) },
                                 trailing = {
                                     Symbol(
                                         MiuixIcons.Symbol.Next, null,
@@ -1301,8 +1324,9 @@ internal fun MeowraScreen(
                                         focusManager.clearFocus()
                                         val route = GalleryAlbumRoute(album.id)
                                         grantPrivateAlbumRoute(route)
-                                        album.images.take(16).forEach { image ->
-                                            previewScope.preloadGalleryPhoto(image, gallerySettings.maskSensitiveContent && image.sensitive)
+                                        val rows = (windowSize.height / (windowSize.width / 4).coerceAtLeast(1) + 1).coerceIn(4, 14)
+                                        album.images.take(rows * 4).forEach { image ->
+                                            previewScope.preloadGalleryPhoto(image, gallerySettings.maskSensitiveContent && image.sensitive, photoSize)
                                         }
                                         openAlbumId = album.id
                                         stack.add(route)
@@ -1313,6 +1337,7 @@ internal fun MeowraScreen(
                         },
                         state = galleryGrid,
                         searchQuery = albumQuery.trim(),
+                        active = active && stack.lastOrNull() == MainRoute,
                         modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
                     )
                 } else if (themePager == null) {
@@ -1771,6 +1796,9 @@ internal fun MeowraScreen(
             entry<ExtensionSettingsRoute>(contentKey = { "extension-settings" }, swipeDismiss = swipeDismiss) {
                 subpageEntry(MeowraPage.ExtensionSettings, it)
             }
+            entry<HookSettingsRoute>(contentKey = { "hook-settings" }, swipeDismiss = swipeDismiss) {
+                subpageEntry(MeowraPage.HookSettings, it)
+            }
             entry<ConfigurationEditorRoute>(contentKey = { "configuration-editor" }, swipeDismiss = swipeDismiss) {
                 subpageEntry(MeowraPage.ConfigurationEditor, it)
             }
@@ -1797,6 +1825,7 @@ internal fun MeowraScreen(
                 showAlbumAccess(route, album, close) { album ->
                     GalleryAlbumScreen(
                         gallery, album, close, floatingBarBottom,
+                        tileSize = photoSize,
                         showBackground = hasArtwork, artworkBackdrop = artworkBackdrop,
                         active = stack.lastOrNull() == route,
                         duplicateSearch = route.duplicateSearch,

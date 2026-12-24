@@ -17,7 +17,8 @@ internal enum class MeowraPage(private val titleRes: Int? = null, private val fi
     GalleryContentProtection(R.string.gallery_content_protection),
     GalleryAlbumEditor(R.string.gallery_create),
     References(fixedTitle = "引用"),
-    ExtensionSettings(R.string.extension_settings);
+    ExtensionSettings(R.string.extension_settings),
+    HookSettings(R.string.hook_settings);
 
     @Composable
     fun title(): String = fixedTitle ?: stringResource(checkNotNull(titleRes))

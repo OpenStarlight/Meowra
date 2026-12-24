@@ -60,6 +60,8 @@ android {
         compose = true
     }
 
+    packaging.resources.merges += "META-INF/xposed/*"
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
@@ -74,9 +76,12 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.webkit)
+    compileOnly(libs.libxposed.api)
+    implementation(libs.libxposed.service)
     implementation(libs.material.color.utilities)
     implementation(libs.miuix.ui)
     implementation(libs.miuix.glass)
     implementation(libs.miuix.nav)
     implementation(libs.miuix.icons.symbol)
+    testImplementation(libs.junit)
 }

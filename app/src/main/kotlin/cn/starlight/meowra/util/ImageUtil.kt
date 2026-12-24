@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
@@ -87,19 +88,32 @@ internal fun galleryFitWidthZoom(width: Int, height: Int, aspect: Float): Float 
 }
 
 @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
-private fun decodeImageSource(source: ImageDecoder.Source, maxWidth: Int, maxHeight: Int, fitWidth: Boolean = false): Bitmap =
+private fun decodeImageSource(
+    source: ImageDecoder.Source, maxWidth: Int, maxHeight: Int, fitWidth: Boolean = false, tileSize: Int? = null,
+): Bitmap =
     ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         val size = info.size
         val zoom = if (fitWidth) galleryFitWidthZoom(maxWidth, maxHeight, size.width.toFloat() / size.height) else 1f
-        val scale = minOf(maxWidth.toFloat() / size.width, maxHeight * zoom / size.height)
-        if (scale < 1f) {
-            decoder.setTargetSize((size.width * scale).roundToInt().coerceAtLeast(1), (size.height * scale).roundToInt().coerceAtLeast(1))
+        val scale = minOf(
+            maxWidth.toFloat() / size.width, maxHeight * zoom / size.height,
+            if (tileSize == null) 1f else minOf(1f, tileSize.toFloat() / minOf(size.width, size.height)),
+        )
+        val width = (size.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (size.height * scale).roundToInt().coerceAtLeast(1)
+        if (scale < 1f) decoder.setTargetSize(width, height)
+        if (tileSize != null && width != height) {
+            // 网格只缓存最终会画出来的中心正方形
+            val side = minOf(width, height)
+            val left = (width - side) / 2
+            val top = (height - side) / 2
+            decoder.setCrop(Rect(left, top, left + side, top + side))
         }
     }
 
-internal fun decodeImageBitmap(image: GalleryImage, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false): Bitmap? =
-    decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, image.takeIf { it.encrypted })
+internal fun decodeImageBitmap(
+    image: GalleryImage, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false, tileSize: Int? = null,
+): Bitmap? = decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, image.takeIf { it.encrypted }, tileSize)
 
 internal fun decodeImageBitmap(
     file: File,
@@ -108,9 +122,11 @@ internal fun decodeImageBitmap(
     fitWidth: Boolean = false,
 ): Bitmap? = decodeImageBitmap(file, maxSize, fitHeight, fitWidth, null)
 
-private fun decodeImageBitmap(file: File, maxSize: Int, fitHeight: Int?, fitWidth: Boolean, encryptedImage: GalleryImage?): Bitmap? {
+private fun decodeImageBitmap(
+    file: File, maxSize: Int, fitHeight: Int?, fitWidth: Boolean, encryptedImage: GalleryImage?, tileSize: Int? = null,
+): Bitmap? {
     if (encryptedImage == null && !RootGalleryFiles.contains(file) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        return decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null)
+        return decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null, tileSize)
     }
     fun open() = if (encryptedImage != null) openGalleryImage(encryptedImage) else openGalleryFile(file)
     return open().buffered().use { input ->

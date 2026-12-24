@@ -2,7 +2,11 @@ package cn.starlight.meowra.ui.widget
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.util.LruCache
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +22,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,20 +49,21 @@ import cn.starlight.meowra.ui.GalleryAlbum
 import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
-import cn.starlight.meowra.util.gallery.RootGalleryFiles
 import cn.starlight.meowra.util.decodeImageBitmap
+import cn.starlight.meowra.util.gallery.GalleryThumbnailCache
+import cn.starlight.meowra.util.gallery.RootGalleryFiles
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Lock
@@ -71,21 +77,40 @@ import kotlin.math.roundToInt
 
 internal val LocalUnlockedPrivateAlbumIds = compositionLocalOf<Set<String>> { emptySet() }
 
-private data class GalleryBitmapKey(val file: File, val encrypted: Boolean, val width: Int, val height: Int? = null, val fitWidth: Boolean = false)
+private data class GalleryBitmapKey(
+    val file: File, val encrypted: Boolean, val width: Int, val height: Int? = null,
+    val fitWidth: Boolean = false, val tileSize: Int? = null,
+) {
+    val onDisk get() = height == null && width == previewSize && !encrypted && GalleryThumbnailCache.contains(file, tileSize)
+}
 
-private class GalleryDecodeQueue(var available: Int) {
+private class GalleryDecodeQueue(var available: Int, val reserveVisible: Boolean = false) {
     class Request {
         val ready = CompletableDeferred<Unit>()
         val lock = Mutex()
         var visible: (() -> Boolean)? = null
+        var prefetch = 0
         var users = 0
     }
 
     val requests = linkedMapOf<GalleryBitmapKey, Request>()
+
+    fun startNext() {
+        if (available == 0) return
+        val waiting = requests.values
+        val next = waiting.firstOrNull { !it.ready.isCompleted && it.visible?.invoke() == true } ?: run {
+            if (reserveVisible && available == 1) return
+            waiting.firstOrNull { !it.ready.isCompleted && it.prefetch > 0 }
+                ?: waiting.firstOrNull { !it.ready.isCompleted && it.visible != null }
+                ?: waiting.firstOrNull { !it.ready.isCompleted } ?: return
+        }
+        available--
+        next.ready.complete(Unit)
+    }
 }
 
-private val galleryPreviewQueue = GalleryDecodeQueue(4)
-private val galleryProtectedQueue = GalleryDecodeQueue(2)
+private val galleryPreviewQueue = GalleryDecodeQueue(4, reserveVisible = true)
+private val galleryProtectedQueue = GalleryDecodeQueue(2, reserveVisible = true)
 private val galleryViewerQueue = GalleryDecodeQueue(2)
 private val galleryRestoreQueue = GalleryDecodeQueue(2)
 
@@ -101,10 +126,21 @@ private val galleryPackedPreviews = object : LruCache<GalleryBitmapKey, ByteArra
     override fun sizeOf(key: GalleryBitmapKey, value: ByteArray) = value.size
 }
 
+private suspend fun packPreview(key: GalleryBitmapKey, photo: Bitmap, target: File?) {
+    if (galleryPackedPreviews.get(key) != null) return
+    val format = if (photo.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+    val bytes = ByteArrayOutputStream(32 * 1024)
+    if (photo.compress(format, 95, bytes)) {
+        val packed = bytes.toByteArray()
+        galleryPackedPreviews.put(key, packed)
+        if (target != null) GalleryThumbnailCache.write(target, packed)
+    }
+}
+
 // 只压缩从原图生成的缩略图，回滑复用时不反复转码
-private val galleryPreviewEncoder = Channel<Pair<GalleryBitmapKey, WeakReference<Bitmap>>>(64, BufferOverflow.DROP_OLDEST).apply {
+private val galleryPreviewEncoder = Channel<Triple<GalleryBitmapKey, WeakReference<Bitmap>, File?>>(64, BufferOverflow.DROP_OLDEST).apply {
     CoroutineScope(Dispatchers.Default).launch {
-        for ((key, reference) in this@apply) {
+        for ((key, reference, target) in this@apply) {
             val photo = reference.get() ?: continue
             runCatching {
                 if (gallerySmallPreviews.get(key) == null) {
@@ -115,10 +151,7 @@ private val galleryPreviewEncoder = Channel<Pair<GalleryBitmapKey, WeakReference
                     )
                     gallerySmallPreviews.put(key, small)
                 }
-                if (galleryPackedPreviews.get(key) != null) return@runCatching
-                val format = if (photo.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-                val bytes = ByteArrayOutputStream(32 * 1024)
-                if (photo.compress(format, 95, bytes)) galleryPackedPreviews.put(key, bytes.toByteArray())
+                packPreview(key, photo, target)
             }
         }
     }
@@ -128,53 +161,68 @@ private class GalleryBitmapCache(capacity: Int) : LruCache<GalleryBitmapKey, Bit
     override fun sizeOf(key: GalleryBitmapKey, value: Bitmap) = value.allocationByteCount
 
     // 请求只在主线程排队，空出名额时按当前可见范围重新挑选
-    suspend fun load(image: GalleryImage, key: GalleryBitmapKey, visible: (() -> Boolean)? = null): Bitmap? {
+    suspend fun load(
+        image: GalleryImage, key: GalleryBitmapKey, visible: (() -> Boolean)? = null, packOnly: Boolean = false,
+    ): Bitmap? {
         get(key)?.let { return it }
         if (key.height == null && key.width <= 96) gallerySmallPreviews.get(key)?.let { return it }
         val packed = if (key.height == null) galleryPackedPreviews.get(key) else null
+        if (packOnly && packed != null) return null
         val queue = when {
             key.height != null -> galleryViewerQueue
-            packed != null -> galleryRestoreQueue
+            packed != null || key.onDisk -> galleryRestoreQueue
             key.encrypted || RootGalleryFiles.contains(key.file) -> galleryProtectedQueue
             else -> galleryPreviewQueue
         }
-        val request = queue.requests.getOrPut(key) {
-            GalleryDecodeQueue.Request().apply {
-                if (queue.available > 0) {
-                    queue.available--
-                    ready.complete(Unit)
-                }
-            }
-        }
+        val request = queue.requests.getOrPut(key) { GalleryDecodeQueue.Request() }
         request.users++
         if (visible != null) request.visible = visible
+        else if (!packOnly) request.prefetch++
         try {
+            if (!request.ready.isCompleted && (visible != null || !queue.reserveVisible || queue.available > 1)) queue.startNext()
             request.ready.await()
             return request.lock.withLock {
                 get(key) ?: withContext(Dispatchers.IO) {
-                    val bytes = packed ?: if (key.height == null) galleryPackedPreviews.get(key) else null
+                    val memory = packed ?: if (key.height == null) galleryPackedPreviews.get(key) else null
+                    var target = if (memory == null && key.height == null && key.width == previewSize && !key.encrypted) {
+                        GalleryThumbnailCache.target(key.file, key.tileSize)
+                    } else null
+                    val bytes = memory ?: target?.let(GalleryThumbnailCache::read)
+                    if (packOnly && bytes != null) {
+                        if (memory == null) galleryPackedPreviews.put(key, bytes)
+                        return@withContext null
+                    }
                     val restored = bytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
-                    if (bytes != null && restored == null) galleryPackedPreviews.remove(key)
+                    if (bytes != null) {
+                        if (restored == null) {
+                            galleryPackedPreviews.remove(key)
+                            if (target == null) target = GalleryThumbnailCache.target(key.file, key.tileSize)
+                        } else if (memory == null) galleryPackedPreviews.put(key, bytes)
+                    }
                     val photo = restored ?: runCatching {
-                        decodeImageBitmap(image, key.width, fitHeight = key.height, fitWidth = key.fitWidth)
+                        decodeImageBitmap(image, key.width, fitHeight = key.height, fitWidth = key.fitWidth, tileSize = key.tileSize)
                     }.getOrNull() ?: return@withContext null
+                    if (packOnly) {
+                        packPreview(key, photo, target)
+                        return@withContext null
+                    }
                     photo.prepareToDraw()
                     if (photo.allocationByteCount <= maxSize()) put(key, photo)
                     if (key.height == null && restored == null) {
                         if (key.width <= 96) gallerySmallPreviews.put(key, photo)
-                        else galleryPreviewEncoder.trySend(key to WeakReference(photo))
+                        else galleryPreviewEncoder.trySend(Triple(key, WeakReference(photo), target))
                     }
                     photo
                 }
             }
         } finally {
+            if (visible != null && request.visible === visible) request.visible = null
+            if (visible == null && !packOnly) request.prefetch--
             if (--request.users == 0) {
                 queue.requests.remove(key)
                 if (request.ready.isCompleted) {
-                    val next = queue.requests.values.firstOrNull { !it.ready.isCompleted && it.visible?.invoke() == true }
-                        ?: queue.requests.values.firstOrNull { !it.ready.isCompleted && it.visible != null }
-                        ?: queue.requests.values.firstOrNull { !it.ready.isCompleted }
-                    if (next == null) queue.available++ else next.ready.complete(Unit)
+                    queue.available++
+                    queue.startNext()
                 }
             }
         }
@@ -187,41 +235,45 @@ private val galleryViewerCache = GalleryBitmapCache(galleryCacheBytes.coerceIn(4
 
 private const val previewSize = 384
 
-private fun GalleryImage.previewKey(masked: Boolean) = GalleryBitmapKey(file.absoluteFile, encrypted, if (masked) 12 else previewSize)
+private fun GalleryImage.previewKey(masked: Boolean, tileSize: Int?) = GalleryBitmapKey(
+    file.absoluteFile, encrypted, if (masked) 12 else previewSize,
+    tileSize = tileSize?.takeIf { !masked && !encrypted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !RootGalleryFiles.contains(file) },
+)
 
-internal fun CoroutineScope.preloadGalleryPhoto(image: GalleryImage, masked: Boolean) {
-    val key = image.previewKey(masked)
-    if (galleryPreviewCache.get(key) != null) return
-    if (gallerySmallPreviews.get(key) != null && galleryPackedPreviews.get(key) == null) return
-    launch { galleryPreviewCache.load(image, key) }
+internal fun CoroutineScope.preloadGalleryPhoto(image: GalleryImage, masked: Boolean, tileSize: Int? = null): Job? {
+    val key = image.previewKey(masked, tileSize)
+    if (galleryPreviewCache.get(key) != null) return null
+    if (gallerySmallPreviews.get(key) != null && galleryPackedPreviews.get(key) == null && !key.onDisk) return null
+    return launch { galleryPreviewCache.load(image, key) }
 }
 
 @Composable
-internal fun GalleryPhotoPrefetch(
+internal fun <T> GalleryPhotoPrefetch(
     grid: LazyGridState,
-    photos: List<GalleryImage?>,
-    offset: Int,
-    maskSensitive: Boolean,
+    entries: List<T>,
+    offset: Int = 0,
+    tileSize: Int? = null,
+    photo: (T) -> GalleryImage?,
+    masked: (T) -> Boolean,
 ) {
-    LaunchedEffect(grid, photos, offset, maskSensitive) {
-        // 按方形 ARGB 缩略图估算，给刚看过的图片留出三分之一缓存
-        val limit = galleryPreviewCache.maxSize() * 2 / 3 / (previewSize * previewSize * 4)
-        val slots = Semaphore(if (photos.firstOrNull { it != null }?.encrypted == true) 1 else 2)
+    LaunchedEffect(grid, entries, offset, tileSize, photo, masked) {
+        val firstPhoto = entries.firstNotNullOfOrNull(photo) ?: return@LaunchedEffect
+        val side = firstPhoto.previewKey(false, tileSize).tileSize ?: previewSize
+        val limit = galleryPreviewCache.maxSize() / 2 / (side * side * 4)
         val pending = mutableMapOf<Int, Job?>()
+        var warming: Job? = null
         snapshotFlow {
             val items = grid.layoutInfo.visibleItemsInfo
-            if (items.isEmpty()) return@snapshotFlow IntRange.EMPTY to IntRange.EMPTY
-            val first = items.first().index - offset
-            val last = items.last().index - offset
-            val count = minOf(limit, items.size * 2)
-            if (grid.lastScrolledBackward && first > 0) {
-                val start = maxOf(0, first - count)
-                (start..last) to (first - 1 downTo start)
-            } else {
-                val end = minOf(photos.lastIndex, last + count)
-                (first..end) to (last + 1..end)
-            }
-        }.collect { (window, ahead) ->
+            val range = if (items.isEmpty()) IntRange.EMPTY else (items.first().index - offset)..(items.last().index - offset)
+            Triple(range, grid.lastScrolledBackward, grid.isScrollInProgress)
+        }.collect { (visible, backward, scrolling) ->
+            warming?.cancel()
+            val count = visible.last - visible.first + 1
+            val step = if (backward && visible.first > 0) -1 else 1
+            val edge = if (step == 1) visible.last else visible.first
+            val remaining = if (step == 1) entries.lastIndex - edge else edge
+            val near = minOf(limit, count * 2, remaining.coerceAtLeast(0))
+            val window = if (step == 1) visible.first..(edge + near) else (edge - near)..visible.last
             // 保留重叠区域的请求，快速划过或换向时取消远处的预读
             pending.entries.removeAll { (index, job) ->
                 if (index in window) false else {
@@ -229,17 +281,27 @@ internal fun GalleryPhotoPrefetch(
                     true
                 }
             }
-            for (index in ahead) {
+            // 已预组合的项进入屏幕时不会重新发起请求
+            galleryPreviewQueue.startNext()
+            galleryProtectedQueue.startNext()
+            for (distance in 1..near) {
+                val index = edge + distance * step
                 if (index in pending) continue
-                val photo = photos.getOrNull(index) ?: continue
-                val key = photo.previewKey(maskSensitive && photo.sensitive)
-                pending[index] = if (galleryPreviewCache.get(key) != null || gallerySmallPreviews.get(key) != null ||
-                    galleryPackedPreviews.get(key) != null
-                ) null else launch {
-                    slots.withPermit {
-                        if (gallerySmallPreviews.get(key) == null && galleryPackedPreviews.get(key) == null) {
-                            galleryPreviewCache.load(photo, key)
-                        }
+                val entry = entries.getOrNull(index) ?: continue
+                pending[index] = preloadGalleryPhoto(photo(entry) ?: continue, masked(entry), tileSize)
+            }
+            // 停稳后再向前准备压缩缩略图，不占用刚看过的位图缓存
+            if (!scrolling && tileSize != null && !firstPhoto.encrypted && count > 0 && remaining > near) {
+                warming = launch {
+                    delay(200)
+                    val extra = minOf(count * 2, remaining - near, galleryPackedPreviews.maxSize() / (128 * 1024))
+                    for (distance in (near + 1)..(near + extra)) {
+                        ensureActive()
+                        val entry = entries.getOrNull(edge + distance * step) ?: continue
+                        val image = photo(entry) ?: continue
+                        if (image.encrypted || masked(entry)) continue
+                        val key = image.previewKey(false, tileSize)
+                        if (gallerySmallPreviews.get(key) == null) galleryPreviewCache.load(image, key, packOnly = true)
                     }
                 }
             }
@@ -291,11 +353,13 @@ internal fun GalleryPhoto(
     contentDescription: String? = image.name,
     grid: LazyGridState? = null,
     itemId: String = image.id,
+    tileSize: Int? = null,
 ) {
-    val key = remember(image.file, masked) { image.previewKey(masked) }
+    val key = remember(image.file, masked, tileSize) { image.previewKey(masked, tileSize) }
     val cached = remember(key) { galleryPreviewCache.get(key) }
     val small = remember(key) { if (cached == null) gallerySmallPreviews.get(key) else null }
     var bitmap by remember(key) { mutableStateOf(cached) }
+    var opacity by remember(key) { mutableFloatStateOf(if (cached == null) 0f else 1f) }
     var failed by remember(key) { mutableStateOf(false) }
     // 退出网格保留区时刷新缓存顺序，避免预取挤掉刚看过的图片
     DisposableEffect(key) {
@@ -306,11 +370,14 @@ internal fun GalleryPhoto(
     if (cached == null) {
         LaunchedEffect(key, grid, itemId) {
             val visible = { grid == null || grid.layoutInfo.visibleItemsInfo.any { it.key == itemId } }
-            if (small != null && grid != null && key.width > 96 && galleryPackedPreviews.get(key) == null) {
+            if (small != null && grid != null && key.width > 96 && galleryPackedPreviews.get(key) == null && !key.onDisk) {
                 snapshotFlow { !grid.isScrollInProgress && visible() }.first { it }
             }
             bitmap = galleryPreviewCache.load(image, key, visible)
             failed = bitmap == null && small == null
+            if (bitmap != null) {
+                animate(0f, 1f, animationSpec = tween(150, easing = LinearOutSlowInEasing)) { value, _ -> opacity = value }
+            }
         }
     }
     if (failed) {
@@ -327,12 +394,18 @@ internal fun GalleryPhoto(
     }
     // 到图只更新绘制，不重新组合或测量卡片
     Spacer(display.then(description).drawWithCache {
-        val photo = (bitmap ?: small)?.asImageBitmap() ?: return@drawWithCache onDrawBehind {}
+        val full = bitmap?.asImageBitmap()
+        val preview = small?.asImageBitmap()
+        val photo = full ?: preview ?: return@drawWithCache onDrawBehind {}
         val scale = maxOf(size.width / photo.width, size.height / photo.height)
         val target = IntSize((photo.width * scale).roundToInt(), (photo.height * scale).roundToInt())
         val offset = IntOffset(((size.width - target.width) / 2).roundToInt(), ((size.height - target.height) / 2).roundToInt())
         onDrawBehind {
-            clipRect { drawImage(photo, dstOffset = offset, dstSize = target) }
+            clipRect {
+                val alpha = opacity
+                if (preview != null && alpha < 1f) drawImage(preview, dstOffset = offset, dstSize = target)
+                if (full != null) drawImage(full, dstOffset = offset, dstSize = target, alpha = alpha)
+            }
         }
     })
 }

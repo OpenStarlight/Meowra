@@ -247,7 +247,7 @@ internal fun BrowserScreen(
             try {
                 val saved = withContext(Dispatchers.IO) {
                     try {
-                        gallery.addImage(album.id, image.file, image.name, image.mime)
+                        gallery.addImage(album, image.file, image.name, image.mime)
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
                         false

@@ -26,6 +26,10 @@ internal fun extractPixivPid(input: String): String? {
         }
 }
 
+internal fun URI.isPixivOriginal(): Boolean =
+    scheme.equals("https", true) && host.equals("i.pximg.net", true) &&
+        rawUserInfo == null && (port == -1 || port == 443) && rawPath?.startsWith("/img-original/") == true
+
 internal suspend fun resolvePixivOriginalLinks(pid: String, userAgent: String): List<String>? {
     if (pid.length !in 1..19 || pid.any { it !in '0'..'9' } || (pid.toLongOrNull() ?: 0L) <= 0) return null
     return try {
@@ -65,10 +69,7 @@ internal suspend fun resolvePixivOriginalLinks(pid: String, userAgent: String): 
                     val originals = ArrayList<String>(pages.length())
                     for (index in 0 until pages.length()) {
                         val uri = URI(pages.getJSONObject(index).getJSONObject("urls").getString("original"))
-                        if (!uri.scheme.equals("https", true) || !uri.host.equals("i.pximg.net", true) ||
-                            uri.rawUserInfo != null || (uri.port != -1 && uri.port != 443) ||
-                            uri.rawPath?.startsWith("/img-original/") != true
-                        ) return@withContext null
+                        if (!uri.isPixivOriginal()) return@withContext null
                         originals.add(uri.toASCIIString())
                     }
                     originals

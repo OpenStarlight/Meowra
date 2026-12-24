@@ -47,7 +47,7 @@ private fun pixivOriginalAddress(address: String): URI? {
         source.rawQuery?.let { "?$it" }.orEmpty())
 }
 
-private suspend fun downloadBrowserOriginal(
+internal suspend fun downloadBrowserOriginal(
     address: URI, userAgent: String, output: File, refererFix: Boolean,
     onDownloadProgress: (Float?) -> Unit,
 ): String? = try {

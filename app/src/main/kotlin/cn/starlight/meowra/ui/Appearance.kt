@@ -1,5 +1,6 @@
 package cn.starlight.meowra.ui
 
+import android.content.SharedPreferences
 import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -110,6 +111,19 @@ internal data class PaletteSettings(
 
     val effectiveSpec: PaletteSpec
         get() = preferredSpec.takeIf { it in style.supportedSpecs } ?: style.supportedSpecs.first()
+}
+
+internal fun SharedPreferences.readPalette(): PaletteSettings {
+    val source = getString("theme_palette", null)
+    val style = getString("palette_style", null)
+    val spec = getString("palette_spec", null)
+    return PaletteSettings(
+        source = ThemePalette.entries.firstOrNull { it.name == source } ?: ThemePalette.Default,
+        customColor = getInt("custom_theme_color", checkNotNull(ThemePalette.Blue.seed).toArgb()),
+        style = PaletteStyle.entries.firstOrNull { it.name == style } ?: PaletteStyle.TonalSpot,
+        preferredSpec = PaletteSpec.entries.firstOrNull { it.name == spec } ?: PaletteSpec.Spec2021,
+        amoled = getBoolean("amoled", false),
+    )
 }
 
 internal data class BottomBarSettings(

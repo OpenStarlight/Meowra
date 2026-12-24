@@ -1,0 +1,2 @@
+-keep class cn.starlight.meowra.hook.MeowraHook { public *; }
+-dontwarn io.github.libxposed.annotation.**

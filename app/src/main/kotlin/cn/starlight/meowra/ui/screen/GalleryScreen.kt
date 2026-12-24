@@ -136,6 +136,7 @@ import cn.starlight.meowra.ui.widget.GalleryPhoto
 import cn.starlight.meowra.ui.widget.GalleryPhotoBadge
 import cn.starlight.meowra.ui.widget.GalleryPhotoPrefetch
 import cn.starlight.meowra.ui.widget.LayeredBackdrop
+import cn.starlight.meowra.ui.widget.LocalUnlockedPrivateAlbumIds
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
 import cn.starlight.meowra.ui.widget.galleryGridReorder
@@ -195,6 +196,7 @@ internal fun GalleryList(
     onOpen: (GalleryAlbum) -> Unit,
     state: LazyGridState,
     searchQuery: String,
+    active: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val style = LocalMeowraStyle.current
@@ -221,6 +223,13 @@ internal fun GalleryList(
             val albumsById = remember(albums) { albums.associateBy { it.id } }
             remember(ids, albumsById) { ids.mapNotNull(albumsById::get) }
         } ?: albums
+        if (active && reorder.draggedId == null && store.storageLocation != GalleryStorageLocation.Hidden) {
+            val unlocked = LocalUnlockedPrivateAlbumIds.current
+            val maskSensitive = LocalGallerySettings.current.maskSensitiveContent
+            GalleryPhotoPrefetch(state, orderedAlbums, photo = { it.cover }) { album ->
+                (album.isPrivate && album.id !in unlocked) || (maskSensitive && album.sensitive)
+            }
+        }
         Box(modifier) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
@@ -312,6 +321,7 @@ internal fun GalleryAlbumScreen(
     album: GalleryAlbum,
     onBack: () -> Unit,
     toolbarBottomPadding: Dp,
+    tileSize: Int,
     showBackground: Boolean = false,
     artworkBackdrop: Backdrop? = null,
     active: Boolean,
@@ -606,7 +616,9 @@ internal fun GalleryAlbumScreen(
                             }
                         }
                     }
-                    GalleryPhotoPrefetch(gridState, entries, if (settingCover && coverUri != null) 1 else 0, maskSensitiveContent)
+                    GalleryPhotoPrefetch(gridState, entries, if (settingCover && coverUri != null) 1 else 0, tileSize, photo = { it }) {
+                        maskSensitiveContent && it?.sensitive == true
+                    }
                 }
                 val gridPadding = PaddingValues(
                     start = 12.dp, end = 12.dp, top = 4.dp,
@@ -676,7 +688,10 @@ internal fun GalleryAlbumScreen(
                             onLongClick = if (settingCover) null else ({ longPressPhoto(photo.id) }),
                             role = if (settingCover) Role.RadioButton else Role.Button,
                         ) {
-                            GalleryPhoto(photo, Modifier.matchParentSize(), masked = maskSensitiveContent && photo.sensitive, grid = gridState)
+                            GalleryPhoto(
+                                photo, Modifier.matchParentSize(), masked = maskSensitiveContent && photo.sensitive,
+                                grid = gridState, tileSize = tileSize,
+                            )
                             GalleryPhotoBadge(photo, Modifier.align(Alignment.BottomStart).padding(4.dp))
                             if (checked) {
                                 Box(Modifier.matchParentSize().border(3.dp, style.primary, RoundedCornerShape(6.dp)))

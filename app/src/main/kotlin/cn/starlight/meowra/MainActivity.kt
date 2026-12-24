@@ -23,7 +23,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -40,6 +39,7 @@ import cn.starlight.meowra.browser.BrowserSettings
 import cn.starlight.meowra.browser.BrowserUserAgent
 import cn.starlight.meowra.browser.BrowserWarmup
 import cn.starlight.meowra.browser.extractPixivPid
+import cn.starlight.meowra.hook.HookSettings
 import cn.starlight.meowra.ui.BackgroundCrop
 import cn.starlight.meowra.ui.BackgroundCropRatio
 import cn.starlight.meowra.ui.BackgroundSettings
@@ -54,9 +54,7 @@ import cn.starlight.meowra.ui.InteractionSettings
 import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.MeowraTheme
 import cn.starlight.meowra.ui.PageGestureMode
-import cn.starlight.meowra.ui.PaletteSettings
-import cn.starlight.meowra.ui.PaletteSpec
-import cn.starlight.meowra.ui.PaletteStyle
+import cn.starlight.meowra.ui.readPalette
 import cn.starlight.meowra.ui.ThemeMode
 import cn.starlight.meowra.ui.ThemePalette
 import cn.starlight.meowra.ui.MeowraPage
@@ -149,18 +147,7 @@ class MainActivity : ComponentActivity() {
         var themeMode by mutableStateOf(ThemeMode.entries.firstOrNull { it.name == preferences.getString("theme_mode", null) } ?: ThemeMode.System)
         val savedHomeStyle = preferences.getString("home_postcard_theme", null)
         var homePostcardTheme by mutableStateOf(HomePostcardTheme.entries.firstOrNull { it.name == savedHomeStyle })
-        val savedPalette = preferences.getString("theme_palette", null)
-        val savedStyle = preferences.getString("palette_style", null)
-        val savedSpec = preferences.getString("palette_spec", null)
-        var palette by mutableStateOf(
-            PaletteSettings(
-                source = ThemePalette.entries.firstOrNull { it.name == savedPalette } ?: ThemePalette.Default,
-                customColor = preferences.getInt("custom_theme_color", checkNotNull(ThemePalette.Blue.seed).toArgb()),
-                style = PaletteStyle.entries.firstOrNull { it.name == savedStyle } ?: PaletteStyle.TonalSpot,
-                preferredSpec = PaletteSpec.entries.firstOrNull { it.name == savedSpec } ?: PaletteSpec.Spec2021,
-                amoled = preferences.getBoolean("amoled", false),
-            ),
-        )
+        var palette by mutableStateOf(preferences.readPalette())
         var bottomBar by mutableStateOf(
             BottomBarSettings(
                 blur = preferences.getBoolean("bottom_bar_blur", false),
@@ -425,6 +412,7 @@ class MainActivity : ComponentActivity() {
     // 重新检测语言
     override fun onResume() {
         super.onResume()
+        HookSettings.connect(this)
         val tag = SystemUtil.AppLocales.getTag(this)
         language = AppLanguage.entries.firstOrNull { it.tag == tag } ?: AppLanguage.System
     }

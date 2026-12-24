@@ -63,6 +63,7 @@ internal fun GalleryDestinationDialog(
     excludedAlbumId: String? = null,
     confirmLabel: Int = R.string.gallery_image_save_to_album,
     enabled: Boolean = true,
+    bottomAligned: Boolean = false,
     onCreateAlbum: (() -> Unit)? = null,
     onSelect: (GalleryAlbum) -> Unit,
 ) {
@@ -82,6 +83,7 @@ internal fun GalleryDestinationDialog(
     MeowraActionDialog(
         title = stringResource(R.string.gallery_choose_album),
         onDismiss = onDismiss,
+        bottomAligned = bottomAligned,
         confirmLabel = stringResource(confirmLabel),
         canConfirm = enabled && loaded && selected != null,
         onConfirm = {

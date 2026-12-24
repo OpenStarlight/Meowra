@@ -36,6 +36,8 @@ private val projectReferences = listOf(
         ProjectReference("kotlinx.coroutines", "JetBrains Team and contributors", "Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines"),
         ProjectReference("MaterialKolor", "Jordon de Hoog", "MIT", "https://github.com/jordond/materialkolor"),
         ProjectReference("Material Color Utilities", "Google", "Apache-2.0", "https://github.com/material-foundation/material-color-utilities"),
+        ProjectReference("libxposed API", "libxposed", "Apache-2.0", "https://github.com/libxposed/api"),
+        ProjectReference("libxposed Service", "libxposed", "Apache-2.0", "https://github.com/libxposed/service"),
     ),
     "素材与效果" to listOf(
         ProjectReference("Google Sans Flex", "The Google Sans Flex Authors", "OFL-1.1", "https://github.com/googlefonts/googlesans-flex"),

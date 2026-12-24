@@ -19,6 +19,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.core.graphics.createBitmap
 import cn.starlight.meowra.util.SystemUtil
 import cn.starlight.meowra.util.gallery.GalleryEncryption
+import cn.starlight.meowra.util.gallery.GalleryThumbnailCache
 import cn.starlight.meowra.util.gallery.RootGalleryFiles
 import cn.starlight.meowra.util.decodeImageBitmap
 import cn.starlight.meowra.util.openGalleryFile
@@ -65,7 +66,7 @@ internal data class GalleryAlbum(
     val isPrivate: Boolean = false,
 ) {
     val images = if (imageOrder.isEmpty()) {
-        imagesInStorageOrder.sortedByDescending { it.pinned }
+        if (imagesInStorageOrder.none { it.pinned }) imagesInStorageOrder else imagesInStorageOrder.sortedByDescending { it.pinned }
     } else {
         val positions = imageOrder.withIndex().associate { it.value to it.index }
         imagesInStorageOrder.sortedWith(compareByDescending<GalleryImage> { it.pinned }.thenBy { positions[it.id] ?: -1 })
@@ -88,7 +89,7 @@ internal data class GalleryImage(
     val savedAtMillis: Long,
     val sensitive: Boolean = false,
 ) {
-    val encrypted: Boolean get() = file.extension == GalleryEncryption.extension
+    val encrypted = file.extension == GalleryEncryption.extension
     val originalExtension: String get() = if (encrypted) {
         name.substringAfterLast('.', "").lowercase().takeIf { it != GalleryEncryption.extension && it.matches(Regex("[a-z0-9]{1,12}")) }
             ?: MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.lowercase()?.takeIf { it.matches(Regex("[a-z0-9]{1,12}")) }
@@ -128,8 +129,14 @@ internal class GalleryStore(context: Context) {
     private val imageDirectory get() = galleryChild(directory, "images")
     private val index get() = galleryChild(directory, "albums.json")
 
-    init {
-        if (!loaded && storageLocation != GalleryStorageLocation.Hidden) scope.launch { access(Unit, readOnly = true) {} }
+    private val initialLoad = if (!loaded && storageLocation != GalleryStorageLocation.Hidden) {
+        scope.launch { access(Unit, readOnly = true) {} }
+    } else null
+
+    suspend fun awaitLoaded(): Boolean {
+        initialLoad?.join()
+        if (!loaded && storageLocation == GalleryStorageLocation.Hidden && SystemUtil.hasRoot()) initializeRoot(true)
+        return loaded
     }
 
     suspend fun initializeRoot(available: Boolean) = withContext<Unit>(NonCancellable + Dispatchers.IO) {
@@ -307,8 +314,9 @@ internal class GalleryStore(context: Context) {
         }
     }
 
-    suspend fun addImage(albumId: String, source: File, name: String, mime: String): Boolean = access(false) {
-        appendImages(albumId) { encrypted -> copyImage(name, mime, encrypted) { source.inputStream() }?.let { add(it) } } == 1
+    suspend fun addImage(album: GalleryAlbum, source: File, name: String, mime: String): Boolean = access(false) {
+        if (albums.none { it.id == album.id && it.isPrivate == album.isPrivate }) return@access false
+        appendImages(album.id) { encrypted -> copyImage(name, mime, encrypted) { source.inputStream() }?.let { add(it) } } == 1
     }
 
     suspend fun addEditedImage(albumId: String, imageId: String, crop: BackgroundCrop, name: String): GalleryImage? {
@@ -590,6 +598,7 @@ internal class GalleryStore(context: Context) {
         fallback: T, readOnly: Boolean = false, retryMigration: Boolean = false, operation: suspend () -> T,
     ): T = withContext(Dispatchers.IO) {
         mutex.withLock {
+            val before = state.value
             try {
                 val canWrite = recoverMigration(retry = retryMigration, deferCleanup = readOnly && !retryMigration && state.value == null)
                 checkStorageAccess(storageLocation)
@@ -617,6 +626,11 @@ internal class GalleryStore(context: Context) {
             } catch (exception: Exception) {
                 if (retryMigration) Log.w("GalleryMigration", "Migration failed: ${exception.javaClass.simpleName}")
                 fallback
+            } finally {
+                if (before !== state.value) {
+                    runCatching { GalleryThumbnailCache.update(application, storageLocation, albums) }
+                        .onFailure { Log.w("GalleryThumbnailCache", "Thumbnail cache update failed", it) }
+                }
             }
         }
     }
@@ -1195,10 +1209,10 @@ internal class GalleryStore(context: Context) {
     private fun readImage(image: JSONObject, imagesDirectory: File, validateFile: Boolean): GalleryImage? {
         val name = image.getString("file")
         val file = File(imagesDirectory, name)
-        val validFile = name.matches(Regex("[0-9a-f-]{36}\\.[a-z0-9]{1,12}")) && if (RootGalleryFiles.contains(file)) {
+        val validFile = imageFileName.matches(name) && if (RootGalleryFiles.contains(file)) {
             true
         } else {
-            (!file.exists() || file.isFile) && !Files.isSymbolicLink(file.toPath()) && file.canonicalFile == file.absoluteFile
+            (file.isFile || !file.exists()) && !Files.isSymbolicLink(file.toPath()) && file.canonicalFile == file.absoluteFile
         }
         if (!validFile) {
             if (validateFile) throw IOException()
@@ -1277,6 +1291,7 @@ internal class GalleryStore(context: Context) {
     }
 
     private companion object {
+        val imageFileName = Regex("[0-9a-f-]{36}\\.[a-z0-9]{1,12}")
         val states = mutableMapOf<File, StoreState>()
         val mutex = Mutex()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

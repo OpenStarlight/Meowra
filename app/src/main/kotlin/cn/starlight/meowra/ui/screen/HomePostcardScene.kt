@@ -39,10 +39,10 @@ import kotlin.math.sin
 internal fun HomePostcardScene(
     modifier: Modifier,
     postcard: HomePostcard,
-    colors: HomePostcardColors,
     motionActive: Boolean,
     pressed: Boolean,
 ) {
+    val colors = postcard.colors
     val durationScale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
     val moving = motionActive && (durationScale?.scaleFactor ?: 1f) > 0f
     val phase = if (moving) {

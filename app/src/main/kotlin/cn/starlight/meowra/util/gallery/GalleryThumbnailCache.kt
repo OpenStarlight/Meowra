@@ -3,6 +3,7 @@ package cn.starlight.meowra.util.gallery
 import android.content.Context
 import android.system.Os
 import android.util.LruCache
+import androidx.compose.ui.unit.IntSize
 import cn.starlight.meowra.ui.GalleryAlbum
 import cn.starlight.meowra.ui.GalleryStorageLocation
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +33,11 @@ internal object GalleryThumbnailCache {
     }
 
     private class Index(val directory: File, val location: GalleryStorageLocation, val sources: Map<String, File>) {
-        fun key(source: File, tileSize: Int?) = if (sources[source.name] == source) "${source.name}_${location}_${tileSize ?: 0}" else null
+        fun key(source: File, tileSize: IntSize?): String? {
+            if (sources[source.name] != source) return null
+            val size = if (tileSize == null) "0" else "${tileSize.width}x${tileSize.height}"
+            return "${source.name}_${location}_$size"
+        }
 
         fun accepts(key: String) = key.substringBefore('_') in sources && key.substringAfter('_').substringBefore('_') == location.name
     }
@@ -85,9 +90,9 @@ internal object GalleryThumbnailCache {
         }
     }
 
-    fun contains(source: File, tileSize: Int?) = index?.key(source, tileSize)?.let(entries::get) != null
+    fun contains(source: File, tileSize: IntSize?) = index?.key(source, tileSize)?.let(entries::get) != null
 
-    fun target(source: File, tileSize: Int?): File? {
+    fun target(source: File, tileSize: IntSize?): File? {
         val current = index ?: return null
         val key = current.key(source, tileSize) ?: return null
         return runCatching {

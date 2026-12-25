@@ -49,37 +49,35 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemScope
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.Button
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -89,6 +87,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -98,7 +97,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -109,9 +110,11 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.R
@@ -122,55 +125,55 @@ import cn.starlight.meowra.ui.GalleryDuplicates
 import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.ui.GalleryStorageLocation
 import cn.starlight.meowra.ui.GalleryStore
+import cn.starlight.meowra.ui.HomePostcardColors
 import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
-import cn.starlight.meowra.util.decodeImageBitmap
 import cn.starlight.meowra.ui.widget.GalleryAlbumCover
 import cn.starlight.meowra.ui.widget.GalleryDetailTopBar
 import cn.starlight.meowra.ui.widget.GalleryImageAction
+import cn.starlight.meowra.ui.widget.GalleryPhoto
+import cn.starlight.meowra.ui.widget.GalleryPhotoBadge
+import cn.starlight.meowra.ui.widget.GalleryPhotoPrefetch
 import cn.starlight.meowra.ui.widget.GalleryPictureAction
 import cn.starlight.meowra.ui.widget.GalleryPictureGlassMenu
 import cn.starlight.meowra.ui.widget.GalleryPictureGlassPopup
 import cn.starlight.meowra.ui.widget.GalleryPictureToolbarAction
-import cn.starlight.meowra.ui.widget.GalleryPhoto
-import cn.starlight.meowra.ui.widget.GalleryPhotoBadge
-import cn.starlight.meowra.ui.widget.GalleryPhotoPrefetch
 import cn.starlight.meowra.ui.widget.LayeredBackdrop
 import cn.starlight.meowra.ui.widget.LocalUnlockedPrivateAlbumIds
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
+import cn.starlight.meowra.ui.widget.MeowraButton
+import cn.starlight.meowra.ui.widget.MeowraIconButton
+import cn.starlight.meowra.ui.widget.MeowraListPopupColumn
+import cn.starlight.meowra.ui.widget.MeowraTextField
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
 import cn.starlight.meowra.ui.widget.galleryGridReorder
-import cn.starlight.meowra.ui.widget.os4TextFieldColors
+import cn.starlight.meowra.ui.widget.meowraPopupVisuals
+import cn.starlight.meowra.ui.widget.postcardBorder
 import cn.starlight.meowra.ui.widget.rememberGalleryGridReorder
+import cn.starlight.meowra.ui.widget.topBarBlur
+import cn.starlight.meowra.ui.widget.withPostcardTint
+import cn.starlight.meowra.util.decodeImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox as MiuixCheckbox
+import top.yukonga.miuix.kmp.basic.CheckboxDefaults as MiuixCheckboxDefaults
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator as MiuixProgressIndicator
 import top.yukonga.miuix.kmp.basic.DropdownImpl
-import top.yukonga.miuix.kmp.basic.FloatingActionButton as MiuixFloatingActionButton
 import top.yukonga.miuix.kmp.basic.FloatingToolbar as MiuixFloatingToolbar
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
-import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassFloatingActionButton
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
-import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbarDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
-import top.yukonga.miuix.kmp.glass.GlassTextField
-import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Delete
@@ -179,9 +182,9 @@ import top.yukonga.miuix.kmp.icon.symbol.Image
 import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.window.WindowListPopup
 
@@ -191,6 +194,10 @@ private val galleryCacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.5f, beh
 internal fun GalleryList(
     store: GalleryStore,
     contentPadding: PaddingValues,
+    columns: GridCells,
+    coverSize: IntSize,
+    journal: HomePostcardColors?,
+    onCreate: () -> Unit,
     contextAlbumId: String?,
     onContextAlbumChange: (String?) -> Unit,
     onOpen: (GalleryAlbum) -> Unit,
@@ -206,7 +213,11 @@ internal fun GalleryList(
     }
     val context = LocalContext.current
 
-    if (albums.isEmpty()) {
+    if (journal != null && sourceAlbums.isEmpty() && searchQuery.isEmpty() && store.loaded) {
+        Box(modifier.verticalScroll(rememberScrollState()).padding(contentPadding), contentAlignment = Alignment.Center) {
+            PostcardEmpty(journal, albums = true, onCreate)
+        }
+    } else if (albums.isEmpty()) {
         Box(modifier.padding(contentPadding), contentAlignment = Alignment.Center) {
             Text(
                 stringResource(if (searchQuery.isEmpty()) R.string.gallery_empty else R.string.search_no_results),
@@ -226,13 +237,13 @@ internal fun GalleryList(
         if (active && reorder.draggedId == null && store.storageLocation != GalleryStorageLocation.Hidden) {
             val unlocked = LocalUnlockedPrivateAlbumIds.current
             val maskSensitive = LocalGallerySettings.current.maskSensitiveContent
-            GalleryPhotoPrefetch(state, orderedAlbums, photo = { it.cover }) { album ->
+            GalleryPhotoPrefetch(state, orderedAlbums, tileSize = coverSize, photo = { it.cover }) { album ->
                 (album.isPrivate && album.id !in unlocked) || (maskSensitive && album.sensitive)
             }
         }
         Box(modifier) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = columns,
                 state = state,
                 cacheWindow = galleryCacheWindow,
                 modifier = Modifier.fillMaxSize().galleryGridReorder(
@@ -247,13 +258,43 @@ internal fun GalleryList(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(orderedAlbums, key = { it.id }) { album ->
+                    val card = reorder.itemModifier(this, album.id)
                     GalleryPressCard(
-                        reorder.itemModifier(this, album.id).aspectRatio(GalleryCoverAspect), 20.dp,
+                        if (journal == null) card.aspectRatio(GalleryCoverAspect)
+                        else card.albumTape(journal, album.id).shadow(2.dp, RoundedCornerShape(12.dp)),
+                        if (journal == null) 20.dp else 12.dp,
                         onClick = { onContextAlbumChange(null); onOpen(album) },
                         onLongClick = { onContextAlbumChange(album.id) },
                     ) {
+                        if (journal != null) {
+                            val frame = RoundedCornerShape(12.dp)
+                            val selected = contextAlbumId == album.id
+                            Column(
+                                Modifier.fillMaxWidth().background(journal.paper)
+                                    .border(if (selected) 2.dp else 1.dp,
+                                        if (selected) journal.accent else journal.outline, frame)
+                                    .padding(8.dp),
+                            ) {
+                                GalleryAlbumCover(
+                                    album, Modifier.fillMaxWidth().aspectRatio(GalleryCoverAspect)
+                                        .clip(RoundedCornerShape(6.dp)).background(journal.deviceCard),
+                                    28.dp, journal.accent, grid = state, tileSize = coverSize,
+                                ) {
+                                    Symbol(MiuixIcons.Symbol.Image, null, Modifier.size(32.dp), tint = journal.accent)
+                                }
+                                Row(Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, top = 10.dp, bottom = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(album.name, Modifier.weight(1f), color = journal.ink, style = style.body,
+                                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Symbol(MiuixIcons.Symbol.Image, null, Modifier.size(14.dp), tint = journal.accent)
+                                    Text(album.images.size.toString(), color = journal.accent, style = style.caption, maxLines = 1)
+                                }
+                            }
+                            return@GalleryPressCard
+                        }
                         val cover = album.cover
-                        GalleryAlbumCover(album, Modifier.matchParentSize(), 28.dp, style.secondaryText, grid = state) {
+                        GalleryAlbumCover(album, Modifier.matchParentSize(), 28.dp, style.secondaryText, grid = state, tileSize = coverSize) {
                             Symbol(MiuixIcons.Symbol.Image, null, Modifier.size(28.dp), tint = style.secondaryText)
                         }
                         Column(
@@ -285,28 +326,6 @@ internal fun GalleryList(
     }
 }
 
-@Composable
-internal fun GalleryAddButton(onClick: () -> Unit, modifier: Modifier = Modifier, backdrop: Backdrop? = null) {
-    val label = stringResource(R.string.gallery_create)
-    val appearance = LocalMeowraStyle.current.appearance
-    if (appearance == Appearance.Material) {
-        FloatingActionButton(onClick, modifier.size(56.dp), shape = CircleShape) {
-            Icon(painterResource(R.drawable.ic_config_add), label)
-        }
-    } else {
-        val content: @Composable () -> Unit = {
-            Symbol(MiuixIcons.Symbol.Add, label, Modifier.size(28.dp), tint = MiuixTheme.colorScheme.onPrimary)
-        }
-        if (appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            GlassFloatingActionButton(
-                onClick, modifier, backdrop = backdrop, size = 56.dp, shadow = Os4ControlShadow, content = content,
-            )
-        } else {
-            MiuixFloatingActionButton(onClick, modifier.size(56.dp), minWidth = 56.dp, minHeight = 56.dp, content = content)
-        }
-    }
-}
-
 internal class GalleryDuplicateSearch {
     var result by mutableStateOf<GalleryDuplicates?>(null)
 
@@ -321,7 +340,8 @@ internal fun GalleryAlbumScreen(
     album: GalleryAlbum,
     onBack: () -> Unit,
     toolbarBottomPadding: Dp,
-    tileSize: Int,
+    tileSize: IntSize,
+    blurTop: Boolean,
     showBackground: Boolean = false,
     artworkBackdrop: Backdrop? = null,
     active: Boolean,
@@ -370,7 +390,7 @@ internal fun GalleryAlbumScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var menuAnchor by remember { mutableStateOf(Rect.Zero) }
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val contentBackdrop = if (glass) {
+    val contentBackdrop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (glass || blurTop)) {
         rememberLayerBackdrop(backgroundColor = if (showBackground) Color.Unspecified else style.background)
     } else null
     val controlsBackdrop = if (artworkBackdrop != null && contentBackdrop != null) {
@@ -512,7 +532,7 @@ internal fun GalleryAlbumScreen(
     val actionMenu: @Composable (Boolean, () -> Unit, List<Int>, (Int) -> Unit) -> Unit = { open, onDismiss, labels, onSelect ->
         if (style.appearance == Appearance.Material) {
             DropdownMenuPopup(open, onDismiss) {
-                DropdownMenuGroup(MenuDefaults.groupShape(index = 0, count = 1)) {
+                DropdownMenuGroup(MenuDefaults.groupShape(index = 0, count = 1), border = LocalMeowraStyle.current.postcard?.border) {
                     labels.forEachIndexed { position, label ->
                         DropdownMenuItem(
                             onClick = { onSelect(position) },
@@ -524,7 +544,7 @@ internal fun GalleryAlbumScreen(
             }
         } else if (!glass) {
             WindowListPopup(show = open, onDismissRequest = onDismiss, alignment = PopupPositionProvider.Align.End) {
-                ListPopupColumn {
+                MeowraListPopupColumn {
                     labels.forEachIndexed { position, label ->
                         DropdownImpl(stringResource(label), labels.size, false, position, onSelectedIndexChange = onSelect)
                     }
@@ -534,12 +554,7 @@ internal fun GalleryAlbumScreen(
     }
     val albumInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.fillMaxSize()
-                .then(if (contentBackdrop == null) Modifier else Modifier.layerBackdrop(contentBackdrop))
-                .then(if (showBackground) Modifier else Modifier.background(style.background))
-                .windowInsetsPadding(albumInsets),
-        ) {
+        val header: @Composable () -> Unit = {
             val subtitle = when {
                 settingCover -> if (album.images.isNotEmpty()) stringResource(R.string.gallery_cover_choose_photo) else ""
                 selecting -> stringResource(R.string.gallery_selected_count, selectedIds.size)
@@ -581,7 +596,7 @@ internal fun GalleryAlbumScreen(
                     else -> album.name
                 }, subtitle,
                 navigationIcon = navigation, actions = headerActions,
-                backdrop = artworkBackdrop, transparentContainer = showBackground,
+                backdrop = if (blurTop) controlsBackdrop else artworkBackdrop, transparentContainer = showBackground || blurTop,
             )
             if (duplicates != null && duplicates.unreadable > 0) {
                 Text(
@@ -589,8 +604,18 @@ internal fun GalleryAlbumScreen(
                     Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = style.secondaryText, style = style.body,
                 )
             }
+        }
+        var headerHeight by remember { mutableIntStateOf(0) }
+        val headerPadding = if (blurTop) with(LocalDensity.current) { headerHeight.toDp() } else 0.dp
+        Column(
+            Modifier.fillMaxSize()
+                .then(if (contentBackdrop == null) Modifier else Modifier.layerBackdrop(contentBackdrop))
+                .then(if (showBackground) Modifier else Modifier.background(style.background))
+                .windowInsetsPadding(if (blurTop) albumInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom) else albumInsets),
+        ) {
+            if (!blurTop) header()
             if (photoCount == 0 && (!settingCover || coverUri == null)) {
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().weight(1f).padding(top = headerPadding), contentAlignment = Alignment.Center) {
                     if (duplicateSearch != null && duplicates == null) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (style.appearance == Appearance.Material) CircularWavyProgressIndicator() else MiuixProgressIndicator()
@@ -622,9 +647,11 @@ internal fun GalleryAlbumScreen(
                     }
                 }
                 val gridPadding = PaddingValues(
-                    start = 12.dp, end = 12.dp, top = 4.dp,
+                    start = 12.dp, end = 12.dp, top = headerPadding + 4.dp,
                     bottom = if (selecting || contextPhoto != null) maxOf(88.dp, toolbarBottomPadding + 64.dp) else 12.dp,
                 )
+                val photoBorder = if (style.appearance == Appearance.Material) Modifier.postcardBorder(RoundedCornerShape(6.dp))
+                else Modifier.postcardBorder(6.dp)
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
                     state = gridState,
@@ -645,7 +672,8 @@ internal fun GalleryAlbumScreen(
                         item(key = "imported-cover") {
                             val checked = coverPhotoId == null
                             GalleryPressCard(
-                                Modifier.aspectRatio(1f).semantics { selected = checked }, 6.dp,
+                                Modifier.aspectRatio(1f).then(if (checked) Modifier else photoBorder)
+                                    .semantics { selected = checked }, 6.dp,
                                 onClick = { coverPhotoId = null },
                                 onLongClick = null,
                                 role = Role.RadioButton,
@@ -663,10 +691,8 @@ internal fun GalleryAlbumScreen(
                             else -> photo.id == contextPhoto?.id
                         }
                         GalleryPressCard(
-                            reorder.itemModifier(this, photo.id).aspectRatio(1f).then(
-                                if (selecting || settingCover || contextPhoto != null) Modifier.semantics { selected = checked }
-                                else Modifier,
-                            ),
+                            reorder.itemModifier(this, photo.id).aspectRatio(1f).then(if (checked) Modifier else photoBorder)
+                                .then(if (selecting || settingCover || contextPhoto != null) Modifier.semantics { selected = checked } else Modifier),
                             6.dp,
                             onClick = {
                                 if (active && !deleting) {
@@ -730,15 +756,20 @@ internal fun GalleryAlbumScreen(
                     val launch = { authorizeOperation { coverPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) } }
                     if (style.appearance == Appearance.Material) {
                         val shapes = ButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape)
-                        TextButton(launch, shapes, Modifier.weight(1f)) { Text(importLabel) }
-                        Button(confirm, shapes, Modifier.weight(1f), enabled = canConfirm) { Text(confirmLabel) }
+                        TextButton(launch, shapes, Modifier.weight(1f), border = style.postcard?.border) { Text(importLabel) }
                     } else {
-                        MiuixTextButton(importLabel, launch, Modifier.weight(1f), cornerRadius = 24.dp)
-                        MiuixTextButton(confirmLabel, confirm, Modifier.weight(1f), enabled = canConfirm, cornerRadius = 24.dp,
-                            colors = MiuixButtonDefaults.textButtonColorsPrimary())
+                        MiuixTextButton(importLabel, launch, Modifier.weight(1f).postcardBorder(24.dp), cornerRadius = 24.dp)
                     }
+                    MeowraButton(confirmLabel, confirm, Modifier.weight(1f), enabled = canConfirm)
                 }
             }
+        }
+        if (blurTop) {
+            Column(
+                Modifier.fillMaxWidth().windowInsetsPadding(albumInsets.only(WindowInsetsSides.Horizontal))
+                    .onSizeChanged { headerHeight = it.height }
+                    .topBarBlur(controlsBackdrop, style.background),
+            ) { header() }
         }
         GalleryToolbarTransition(
             selecting to (if (selecting) selectedPhoto else contextPhoto),
@@ -784,7 +815,7 @@ internal fun GalleryAlbumScreen(
         if (glass && controlsBackdrop != null && importMenuAnchor != Rect.Zero) {
             GlassPopup(
                 importMenuOpen && active, { importMenuOpen = false }, importMenuAnchor, controlsBackdrop,
-                visuals = GlassPopupDefaults.visuals(shadow = Os4ControlShadow),
+                modifier = Modifier.postcardBorder(GlassPopupDefaults.CornerRadius), visuals = meowraPopupVisuals(),
             ) {
                 importLabels.forEachIndexed { position, label ->
                     GlassPopupItem(stringResource(label), enabled = importMenuOpen && active, onClick = { chooseImport(position) })
@@ -794,7 +825,7 @@ internal fun GalleryAlbumScreen(
         if (glass && controlsBackdrop != null && menuAnchor != Rect.Zero) {
             GlassPopup(
                 menuOpen, { menuOpen = false }, menuAnchor, controlsBackdrop,
-                visuals = GlassPopupDefaults.visuals(shadow = Os4ControlShadow),
+                modifier = Modifier.postcardBorder(GlassPopupDefaults.CornerRadius), visuals = meowraPopupVisuals(),
             ) {
                 menuLabels.forEachIndexed { position, label ->
                     GlassPopupItem(stringResource(label), onClick = { chooseMenuItem(position) })
@@ -824,22 +855,10 @@ internal fun GalleryAlbumScreen(
             onExtraAction = { applySearch("") },
             bottomAligned = true,
         ) {
-            val label = stringResource(R.string.gallery_search_hint)
-            val keyboard = KeyboardOptions(imeAction = ImeAction.Search)
-            when {
-                style.appearance == Appearance.Material -> OutlinedTextField(
-                    field, Modifier.fillMaxWidth(), label = { Text(label) }, lineLimits = TextFieldLineLimits.SingleLine,
-                    keyboardOptions = keyboard, onKeyboardAction = { submit() },
-                )
-                glass -> GlassTextField(
-                    field, Modifier.fillMaxWidth(), colors = os4TextFieldColors(), label = label, lineLimits = TextFieldLineLimits.SingleLine,
-                    keyboardOptions = keyboard, onKeyboardAction = { submit() },
-                )
-                else -> MiuixTextField(
-                    field, Modifier.fillMaxWidth(), label = label, lineLimits = TextFieldLineLimits.SingleLine,
-                    keyboardOptions = keyboard, onKeyboardAction = { submit() },
-                )
-            }
+            MeowraTextField(
+                field, stringResource(R.string.gallery_search_hint),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), onKeyboardAction = { submit() },
+            )
         }
     }
     if (active && confirmDeleteAlbum) {
@@ -1010,7 +1029,7 @@ internal fun GalleryContextToolbar(
 ) {
     val style = LocalMeowraStyle.current
     val bar = modifier.padding(horizontal = 12.dp).widthIn(max = if (compact) 328.dp else 480.dp)
-        .fillMaxWidth(if (compact) 0.76f else 1f)
+        .fillMaxWidth(if (compact) 0.76f else 1f).postcardBorder()
     when (style.appearance) {
         Appearance.Material -> HorizontalFloatingToolbar(
             expanded = true, modifier = bar.heightIn(min = 64.dp),
@@ -1026,6 +1045,7 @@ internal fun GalleryContextToolbar(
             ) {
                 GlassFloatingToolbar(
                     bar, backdrop = backdrop, outSidePadding = PaddingValues(0.dp),
+                    material = GlassFloatingToolbarDefaults.material().withPostcardTint(style.postcard?.photoCard),
                     style = GlassDefaults.style(style.background.luminance() < 0.5f), shadow = Os4ControlShadow, content = row,
                 )
             } else {
@@ -1037,12 +1057,22 @@ internal fun GalleryContextToolbar(
 
 @Composable
 internal fun GallerySelectionMark(selected: Boolean, modifier: Modifier = Modifier) {
-    if (LocalMeowraStyle.current.appearance == Appearance.Material) {
-        Checkbox(checked = selected, onCheckedChange = null, modifier = modifier.size(24.dp))
+    val style = LocalMeowraStyle.current
+    val postcard = style.postcard
+    if (style.appearance == Appearance.Material) {
+        Checkbox(
+            checked = selected, onCheckedChange = null, modifier = modifier.size(24.dp),
+            colors = if (postcard == null) CheckboxDefaults.colors() else CheckboxDefaults.colors(
+                checkedColor = postcard.action, checkmarkColor = postcard.onAction, uncheckedColor = postcard.accent,
+            ),
+        )
     } else {
         MiuixCheckbox(
             state = if (selected) ToggleableState.On else ToggleableState.Off,
             onClick = null, modifier = modifier,
+            colors = if (postcard == null) MiuixCheckboxDefaults.checkboxColors() else MiuixCheckboxDefaults.checkboxColors(
+                checkedBackgroundColor = postcard.action, checkedForegroundColor = postcard.onAction,
+            ),
         )
     }
 }
@@ -1059,27 +1089,21 @@ internal fun GalleryIconButton(
 ) {
     val style = LocalMeowraStyle.current
     val description = stringResource(label)
-    val content: @Composable () -> Unit = {
-        Symbol(
-            icon, description, Modifier.size(22.dp).graphicsLayer { if (mirrored) scaleX = -1f },
-            tint = when {
-                !enabled -> style.secondaryText.copy(alpha = 0.5f)
-                highlighted -> style.primary
-                else -> style.text
-            },
-        )
-    }
-    when {
-        style.appearance == Appearance.Material ->
-            FilledTonalIconButton(onClick, IconButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape),
-                enabled = enabled) {
-                if (materialIcon == null) content() else Icon(
-                    painterResource(materialIcon), description,
-                    tint = if (highlighted && enabled) style.primary else androidx.compose.material3.LocalContentColor.current,
-                )
-            }
-        style.appearance == Appearance.MiuixGlass && enabled &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> GlassIconButton(onClick, content = content)
-        else -> MiuixIconButton(onClick = onClick, enabled = enabled, content = content)
+    MeowraIconButton(onClick, enabled = enabled, highlighted = highlighted) {
+        if (style.appearance == Appearance.Material && materialIcon != null) {
+            Icon(
+                painterResource(materialIcon), description,
+                tint = if (highlighted && enabled && style.postcard == null) style.primary else androidx.compose.material3.LocalContentColor.current,
+            )
+        } else {
+            Symbol(
+                icon, description, Modifier.size(22.dp).graphicsLayer { if (mirrored) scaleX = -1f },
+                tint = when {
+                    !enabled -> style.secondaryText.copy(alpha = 0.5f)
+                    highlighted -> style.postcard?.onAction ?: style.primary
+                    else -> style.text
+                },
+            )
+        }
     }
 }

@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationItemIconPosition
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
+import androidx.compose.material3.ShortNavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -63,6 +64,7 @@ import cn.starlight.meowra.ui.BottomBarSettings
 import cn.starlight.meowra.ui.LocalBackgroundCardAlpha
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.MeowraMainPages
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarDefaults
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
@@ -82,10 +84,14 @@ import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
-import kotlin.math.roundToInt
+
+internal fun Modifier.topBarBlur(backdrop: Backdrop?, surface: Color, extended: Boolean = false): Modifier =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null) {
+        barBlur(backdrop, surface, ProgressiveBlur.Top.copy(startFraction = if (extended) 0.5f else 0.3f, curve = 0.6f))
+    } else this
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-internal fun Modifier.barBlur(
+private fun Modifier.barBlur(
     backdrop: Backdrop,
     surface: Color,
     gradient: ProgressiveBlur,
@@ -95,8 +101,15 @@ internal fun Modifier.barBlur(
     shape = shape,
     blurRadius = 28f,
     gradient = gradient,
-    colors = BlurColors(blendColors = listOf(BlendColorEntry(color = surface.copy(alpha = 0.45f)))),
+    colors = if (surface == Color.Transparent) BlurColors()
+    else BlurColors(blendColors = listOf(BlendColorEntry(color = surface.copy(alpha = 0.45f)))),
 )
+
+@Composable
+internal fun Modifier.bottomBarSurface(backdrop: Backdrop?, surface: Color, shape: Shape = RectangleShape): Modifier =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null) {
+        barBlur(backdrop, surface, ProgressiveBlur.Bottom, shape)
+    } else background(surface.copy(alpha = minOf(0.86f, LocalBackgroundCardAlpha.current)), shape)
 
 @Composable
 internal fun MeowraBottomBar(
@@ -111,6 +124,7 @@ internal fun MeowraBottomBar(
 ) {
     val style = LocalMeowraStyle.current
     val material = style.appearance == Appearance.Material
+    val postcard = style.postcard
     val labels = MeowraMainPages.map { it.title() }
     val icons = listOf(
         ImageVector.vectorResource(R.drawable.ic_nav_home),
@@ -122,8 +136,8 @@ internal fun MeowraBottomBar(
     val supportsEffects = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null && isRuntimeShaderSupported()
     val glass = supportsEffects && settings.glass
     val floating = settings.floating
-    val blur = supportsEffects && settings.blur && (!material || !floating)
-    val nativeOs4 = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && style.appearance == Appearance.MiuixGlass && !glass
+    val blur = supportsEffects && settings.blur
+    val nativeOs4 = supportsEffects && style.appearance == Appearance.MiuixGlass && !glass
     val nativeFloating = floating && nativeOs4
     val activeIndex = requestedIndex ?: selectedIndex
     val surface = if (material) {
@@ -154,6 +168,12 @@ internal fun MeowraBottomBar(
                 icons.mapIndexed { index, icon -> GlassNavigationItem(icon, labels[index]) }
             }
             val blurSource = if (blur) rememberLayerBackdrop() else null
+            // 渐进模糊已混入底色，玻璃只保留折射和明暗
+            val panel = when {
+                blur -> GlassMaterials.puredThinGlass(dark).copy(blurRadius = 0.dp, third = null)
+                glass -> GlassMaterials.puredThinGlass(dark).copy(blurRadius = 4.dp).withPostcardTint(postcard?.photoCard, 0.24f)
+                else -> GlassNavigationBarDefaults.material().withPostcardTint(postcard?.photoCard, 0.24f)
+            }
             Box(
                 if (nativeFloating) Modifier.widthIn(max = 440.dp).fillMaxWidth()
                     .padding(start = 24.dp, end = 24.dp, bottom = floatingBottom)
@@ -174,11 +194,14 @@ internal fun MeowraBottomBar(
                         selectedIndex = activeIndex,
                         onSelect = onSelect,
                         backdrop = blurSource ?: backdrop,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().postcardBorder(),
                         defaultWindowInsetsPadding = false,
                         style = GlassDefaults.style(dark),
                         shadow = Os4TabShadow,
-                        material = GlassNavigationBarDefaults.material().let { if (blur) it.copy(blurRadius = 0.dp) else it },
+                        material = panel,
+                        indicatorColor = postcard?.accent?.copy(alpha = 0.16f) ?: GlassNavigationBarDefaults.indicatorColor(),
+                        indicatorPressedColor = postcard?.accent?.copy(alpha = 0.26f) ?: GlassNavigationBarDefaults.indicatorPressedColor(),
+                        selectedColor = if (postcard != null || MiuixTheme.isDynamicColor) style.primary else style.text,
                     )
                 } else {
                     val textStyles = MiuixTheme.textStyles
@@ -198,11 +221,9 @@ internal fun MeowraBottomBar(
                             stroke = null,
                             shadow = null,
                             height = 64.dp,
-                            material = if (!glass) GlassNavigationBarDefaults.material().let {
-                                if (blur) it.copy(blurRadius = 0.dp) else it
-                            } else GlassMaterials.puredThinGlass(dark).copy(blurRadius = if (blur) 0.dp else 4.dp),
-                            indicatorColor = style.primary.copy(alpha = 0.13f),
-                            indicatorPressedColor = style.primary.copy(alpha = if (glass) 0.18f else 0.23f),
+                            material = panel,
+                            indicatorColor = style.primary.copy(alpha = 0.15f),
+                            indicatorPressedColor = style.primary.copy(alpha = if (glass) 0.2f else 0.25f),
                             selectedColor = style.primary,
                             unselectedColor = style.text,
                         )
@@ -214,7 +235,9 @@ internal fun MeowraBottomBar(
             val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Normal)
             val measurer = rememberTextMeasurer()
             val labelWidth = with(LocalDensity.current) {
-                labels.maxOf { measurer.measure(it, style = labelStyle, maxLines = 1, softWrap = false).size.width }.toDp()
+                remember(measurer, labels, labelStyle) {
+                    labels.maxOf { measurer.measure(it, style = labelStyle, maxLines = 1, softWrap = false).size.width }.toDp()
+                }
             }
             BoxWithConstraints(
                 Modifier.padding(horizontal = 24.dp).windowInsetsPadding(inset).padding(vertical = 12.dp),
@@ -239,7 +262,7 @@ internal fun MeowraBottomBar(
                 Row(
                     Modifier.width(baseWidth + labelSpace)
                         .shadow(6.dp, CircleShape, clip = false)
-                        .background(surface, CircleShape)
+                        .bottomBarSurface(backdrop.takeIf { blur }, surface, CircleShape).postcardBorder()
                         .clip(CircleShape).height(64.dp).padding(horizontal = 8.dp).selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -262,14 +285,14 @@ internal fun MeowraBottomBar(
                                     val item = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
                                     layout(item.width, item.height) { item.placeRelative(0, 0) }
                                 }
-                                .clip(CircleShape).drawBehind { drawRect(palette.primary.copy(alpha = expansion())) }
+                                .clip(CircleShape).drawBehind { drawRect(style.primary.copy(alpha = 0.18f * expansion())) }
                                 .selectable(index == activeIndex, role = Role.Tab, onClick = { onSelect(index) })
                                 .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 icon, labels[index], Modifier.size(24.dp),
-                                tint = lerp(palette.onSurfaceVariant, palette.onPrimary, expansion()),
+                                tint = lerp(palette.onSurfaceVariant, style.primary, expansion()),
                             )
                             if (labelSpace > 8.dp) {
                                 Box(Modifier.weight(1f).clipToBounds().clearAndSetSemantics { }) {
@@ -278,7 +301,7 @@ internal fun MeowraBottomBar(
                                         Modifier.wrapContentWidth(Alignment.Start, unbounded = true)
                                             .width(labelSpace).padding(start = 8.dp)
                                             .graphicsLayer { alpha = ((expansion() - 0.35f) / 0.65f).coerceIn(0f, 1f) },
-                                        style = labelStyle, color = palette.onPrimary,
+                                        style = labelStyle, color = style.primary,
                                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
                                     )
                                 }
@@ -288,13 +311,12 @@ internal fun MeowraBottomBar(
                 }
             }
         } else {
-            val barSurface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backdrop != null && blur) {
-                Modifier.barBlur(backdrop, surface, ProgressiveBlur.Bottom)
-            } else {
-                Modifier.background(if (material) surface.copy(alpha = LocalBackgroundCardAlpha.current) else surface)
-            }
-            Box(Modifier.fillMaxWidth().then(barSurface).windowInsetsPadding(inset)) {
+            Box(Modifier.fillMaxWidth().bottomBarSurface(backdrop.takeIf { blur }, surface).windowInsetsPadding(inset)) {
                 if (material) {
+                    val colors = ShortNavigationBarItemDefaults.colors(
+                        selectedIndicatorColor = style.primary.copy(alpha = 0.16f), selectedIconColor = style.primary,
+                        selectedTextColorTopIconPosition = style.primary,
+                    )
                     ShortNavigationBar(containerColor = Color.Transparent, windowInsets = WindowInsets(0, 0, 0, 0)) {
                         icons.forEachIndexed { index, icon ->
                             ShortNavigationBarItem(
@@ -303,6 +325,7 @@ internal fun MeowraBottomBar(
                                 icon = { Icon(icon, contentDescription = null) },
                                 label = { Text(labels[index], fontWeight = FontWeight.Normal) },
                                 iconPosition = NavigationItemIconPosition.Top,
+                                colors = colors,
                             )
                         }
                     }

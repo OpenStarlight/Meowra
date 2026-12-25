@@ -1,7 +1,5 @@
 package cn.starlight.meowra.ui.widget
 
-import android.os.Build
-
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,11 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -28,7 +24,6 @@ import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -55,8 +49,6 @@ import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.SliderDefaults as MiuixSliderDefaults
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
-import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -88,6 +80,7 @@ internal fun SettingSlider(
     @DrawableRes iconRes: Int? = null,
     percent: Boolean = true,
     snapToInteger: Boolean = false,
+    active: Boolean = true,
 ) {
     val style = LocalMeowraStyle.current
     val material = style.appearance == Appearance.Material
@@ -96,12 +89,15 @@ internal fun SettingSlider(
     val label = stringResource(title)
     val description = summary?.let { stringResource(it) }
     val valueLabel = if (percent) stringResource(R.string.setting_slider_value, draft.roundToInt()) else draft.roundToInt().toString()
+    val postcard = style.postcard
     val summaryColor = if (material) style.secondaryText else MiuixTheme.colorScheme.onSurfaceVariantSummary
+    // 退出动画期间停止交互，保留控件原有的启用配色
+    val interactive = enabled && active
     val slider = Modifier.fillMaxWidth().semantics { contentDescription = label }
     val content: @Composable () -> Unit = {
         Column {
             Row(
-                modifier = Modifier.clickable(enabled = enabled, role = Role.Button) { showValueDialog = true },
+                modifier = Modifier.clickable(enabled = interactive, role = Role.Button) { showValueDialog = true },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (material) 12.dp else 0.dp),
             ) {
@@ -118,8 +114,9 @@ internal fun SettingSlider(
                             }
                         }
                         val valueModifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp)
-                        if (material) Text(valueLabel, modifier = valueModifier, style = MaterialTheme.typography.titleSmall, color = summaryColor)
-                        else MiuixText(valueLabel, modifier = valueModifier, style = style.body, color = summaryColor)
+                        val valueColor = if (enabled) postcard?.accent ?: summaryColor else summaryColor
+                        if (material) Text(valueLabel, modifier = valueModifier, style = MaterialTheme.typography.titleSmall, color = valueColor)
+                        else MiuixText(valueLabel, modifier = valueModifier, style = style.body, color = valueColor)
                     }
                 }
             }
@@ -127,25 +124,37 @@ internal fun SettingSlider(
                 val interaction = remember { MutableInteractionSource() }
                 val state = remember(range) { SliderState(draft, trackRange = range) }
                 state.value = draft
+                val colors = if (postcard == null) SliderDefaults.colors() else SliderDefaults.colors(
+                    thumbColor = postcard.accent, activeTrackColor = postcard.action, inactiveTrackColor = postcard.ink.copy(alpha = 0.1f),
+                )
                 Slider(
                     state = state,
                     onValueChange = { draft = if (snapToInteger) it.roundToInt().toFloat() else it },
-                    modifier = slider, enabled = enabled,
+                    modifier = slider, enabled = interactive,
                     onValueChangeFinished = { onChange(draft.roundToInt()) }, interactionSource = interaction,
-                    thumb = { SliderDefaults.Thumb(interaction, isVertical = false, enabled = enabled, thumbSize = DpSize(8.dp, 28.dp)) },
+                    thumb = { SliderDefaults.Thumb(interaction, isVertical = false, enabled = enabled, colors = colors, thumbSize = DpSize(8.dp, 28.dp)) },
                     track = {
                         SliderDefaults.Track(
                             sliderState = it, trackCornerSize = 10.dp, modifier = Modifier.height(20.dp), enabled = enabled,
-                            drawStopIndicator = null, thumbTrackGapSize = 4.dp,
+                            drawStopIndicator = null, thumbTrackGapSize = 4.dp, colors = colors,
                         )
                     },
                 )
             } else {
+                val scheme = MiuixTheme.colorScheme
+                val track = postcard?.action ?: scheme.primary
+                val thumb = if (postcard == null) scheme.onPrimary else Color.White
                 MiuixSlider(
                     draft, { draft = if (snapToInteger) it.roundToInt().toFloat() else it },
-                    slider.padding(top = 8.dp), enabled = enabled, valueRange = range,
+                    slider.padding(top = 8.dp), enabled = interactive, valueRange = range,
                     onValueChangeFinished = { onChange(draft.roundToInt()) }, keyPoints = miuixKeyPoints,
                     showKeyPoints = miuixKeyPoints != null,
+                    colors = MiuixSliderDefaults.sliderColors(
+                        foregroundColor = track, thumbColor = thumb, keyPointForegroundColor = postcard?.onAction ?: scheme.sliderKeyPointForeground,
+                        disabledForegroundColor = if (enabled) track else scheme.disabledPrimarySlider,
+                        disabledThumbColor = if (enabled) thumb else scheme.disabledOnPrimary,
+                        disabledBackgroundColor = if (enabled) scheme.sliderBackground else scheme.disabledSecondary,
+                    ),
                     hapticEffect = if (miuixKeyPoints == null) MiuixSliderDefaults.DefaultHapticEffect else MiuixSliderDefaults.SliderHapticEffect.Step,
                 )
             }
@@ -160,7 +169,7 @@ internal fun SettingSlider(
             }
         }
     }
-    if (showValueDialog) {
+    if (showValueDialog && interactive) {
         val bounds = range.start.roundToInt()..range.endInclusive.roundToInt()
         SettingValueDialog(
             label, draft.roundToInt(), bounds, stringResource(R.string.setting_value_dialog_range, bounds.first, bounds.last),
@@ -174,7 +183,7 @@ internal fun SettingSlider(
     if (material) {
         val shapes = ListItemDefaults.segmentedShapes(index, count, ListItemDefaults.shapes(shape = RoundedCornerShape(6.dp)))
         SegmentedListItem(
-            shapes = shapes, modifier = Modifier.fillMaxWidth(),
+            shapes = shapes, modifier = Modifier.fillMaxWidth().postcardBorder(shapes.shape),
             colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = LocalBackgroundCardAlpha.current)),
             content = content,
         )
@@ -185,9 +194,6 @@ internal fun SettingSlider(
 internal fun SettingValueDialog(
     label: String, value: Int, range: IntRange, rangeHint: String, onDismiss: () -> Unit, onApply: (Int) -> Unit,
 ) {
-    val style = LocalMeowraStyle.current
-    val material = style.appearance == Appearance.Material
-    val summaryColor = if (material) style.secondaryText else MiuixTheme.colorScheme.onSurfaceVariantSummary
     val input = rememberTextFieldState(initialText = value.toString())
     val inputValue = input.text.toString().toIntOrNull()
     val inputValid = inputValue != null && inputValue in range
@@ -198,24 +204,6 @@ internal fun SettingValueDialog(
         title = dialogTitle, onDismiss = onDismiss, confirmLabel = applyLabel,
         canConfirm = inputValid, onConfirm = { if (inputValid) onApply(inputValue) },
     ) {
-        if (material) {
-            OutlinedTextField(
-                state = input, modifier = Modifier.fillMaxWidth(), label = { Text(label) },
-                keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine, isError = !inputValid,
-                supportingText = { Text(rangeHint) },
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    GlassTextField(
-                        input, Modifier.fillMaxWidth(), colors = os4TextFieldColors(), label = label,
-                        keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine,
-                    )
-                } else {
-                    MiuixTextField(input, Modifier.fillMaxWidth(), label = label, keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine)
-                }
-                MiuixText(rangeHint, style = style.caption, color = if (inputValid) summaryColor else MiuixTheme.colorScheme.error)
-            }
-        }
+        MeowraTextField(input, label, keyboardOptions = keyboard, isError = !inputValid, supportingText = rangeHint)
     }
 }

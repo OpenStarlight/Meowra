@@ -20,7 +20,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,9 +36,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -49,7 +48,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -92,8 +90,8 @@ import cn.starlight.meowra.browser.BrowserHost
 import cn.starlight.meowra.browser.BrowserLoadingIndicator
 import cn.starlight.meowra.browser.BrowserPage
 import cn.starlight.meowra.browser.BrowserSession
-import cn.starlight.meowra.browser.BrowserSource
 import cn.starlight.meowra.browser.BrowserSettings
+import cn.starlight.meowra.browser.BrowserSource
 import cn.starlight.meowra.browser.BrowserWarmup
 import cn.starlight.meowra.browser.copyBrowserFrame
 import cn.starlight.meowra.ui.Appearance
@@ -104,20 +102,20 @@ import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.BrowserDownloadProgressDialog
 import cn.starlight.meowra.ui.widget.ContentSystemBars
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
+import cn.starlight.meowra.ui.widget.MeowraIconButton
+import cn.starlight.meowra.ui.widget.MeowraTextField
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
 import cn.starlight.meowra.ui.widget.contentSafeDrawing
-import cn.starlight.meowra.ui.widget.os4TextFieldColors
+import cn.starlight.meowra.ui.widget.postcardBorder
+import cn.starlight.meowra.ui.widget.withPostcardTint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
 import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
-import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbarDefaults
 import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
@@ -435,7 +433,6 @@ internal fun BrowserScreen(
         val validTarget = target != null && target in 1..pageCount
         val fieldLabel = stringResource(R.string.browser_page_number)
         val rangeHint = stringResource(R.string.setting_value_dialog_range, 1, pageCount)
-        val fieldModifier = Modifier.fillMaxWidth()
         val keyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
         MeowraActionDialog(
             title = jumpLabel, onDismiss = { editingPage = false }, confirmLabel = stringResource(R.string.browser_jump),
@@ -445,25 +442,7 @@ internal fun BrowserScreen(
                 if (target != null && !movingHistoryState.value && isRouteActive() && session.jumpToPage(target)) editingPage = false
             },
         ) {
-            if (style.appearance == Appearance.Material) {
-                OutlinedTextField(
-                    state = field, modifier = fieldModifier, label = { Text(fieldLabel) },
-                    keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine, isError = !validTarget,
-                    supportingText = { Text(rangeHint) },
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (glass) {
-                        GlassTextField(
-                            field, fieldModifier, colors = os4TextFieldColors(), label = fieldLabel,
-                            keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine,
-                        )
-                    } else {
-                        MiuixTextField(field, fieldModifier, label = fieldLabel, keyboardOptions = keyboard, lineLimits = TextFieldLineLimits.SingleLine)
-                    }
-                    MiuixText(rangeHint, style = style.caption, color = style.secondaryText)
-                }
-            }
+            MeowraTextField(field, fieldLabel, keyboardOptions = keyboard, isError = !validTarget, supportingText = rangeHint)
         }
     }
     val chromeSemantics = if (chromeVisible) Modifier else Modifier.semantics { hideFromAccessibility() }
@@ -519,7 +498,7 @@ internal fun BrowserScreen(
                             }
                             if (style.appearance == Appearance.Material) {
                                 HorizontalFloatingToolbar(
-                                    expanded = true, modifier = Modifier.height(48.dp),
+                                    expanded = true, modifier = Modifier.height(48.dp).postcardBorder(),
                                     colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
                                         toolbarContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                         toolbarContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -528,10 +507,12 @@ internal fun BrowserScreen(
                                 ) { pageControls() }
                             } else if (glass) {
                                 GlassFloatingToolbar(
-                                    outSidePadding = PaddingValues(0.dp), shadow = Os4ControlShadow, content = pageControls,
+                                    modifier = Modifier.postcardBorder(), outSidePadding = PaddingValues(0.dp),
+                                    material = GlassFloatingToolbarDefaults.material().withPostcardTint(style.postcard?.photoCard),
+                                    shadow = Os4ControlShadow, content = pageControls,
                                 )
                             } else {
-                                Box(Modifier.clip(CircleShape).background(style.surface)) { pageControls() }
+                                Box(Modifier.postcardBorder().clip(CircleShape).background(style.surface)) { pageControls() }
                             }
                         }
                         BrowserButton(
@@ -664,58 +645,55 @@ private fun BrowserLoadingStatus(mode: BrowserLoadingIndicator, awaitingSince: L
 private fun BrowserButton(label: Int, enabled: Boolean = true, grouped: Boolean = false, onClick: () -> Unit) {
     val style = LocalMeowraStyle.current
     val description = stringResource(label)
-    if (style.appearance == Appearance.Material) {
-        FilledTonalIconButton(
-            onClick = onClick,
-            shapes = IconButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape),
-            modifier = Modifier.size(48.dp),
-            enabled = enabled,
-            colors = if (grouped) {
-                IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    disabledContainerColor = Color.Transparent,
-                )
-            } else IconButtonDefaults.filledTonalIconButtonColors(),
-        ) {
+    val save = label == R.string.browser_save_image
+    val icon: @Composable () -> Unit = {
+        if (style.appearance == Appearance.Material) {
             Icon(painterResource(when (label) {
                 R.string.browser_close -> R.drawable.ic_material_close
                 R.string.browser_refresh -> R.drawable.ic_browser_refresh
                 R.string.browser_previous_page, R.string.browser_next_page -> R.drawable.ic_browser_previous
                 else -> R.drawable.ic_browser_download
             }), description, Modifier.rotate(if (label == R.string.browser_next_page) 180f else 0f))
-        }
-    } else {
-        val icon: @Composable () -> Unit = {
+        } else {
             Symbol(when (label) {
                 R.string.browser_close -> MiuixIcons.Symbol.Close1
                 R.string.browser_refresh -> MiuixIcons.Symbol.Refresh
                 R.string.browser_previous_page -> MiuixIcons.Symbol.ChevronBackward
                 R.string.browser_next_page -> MiuixIcons.Symbol.ChevronForward
                 else -> MiuixIcons.Symbol.Download
-            }, description, Modifier.size(24.dp), tint = style.text.copy(alpha = if (enabled) 1f else 0.38f))
+            }, description, Modifier.size(24.dp), tint = when {
+                !enabled -> style.text.copy(alpha = 0.38f)
+                save -> style.postcard?.onAction ?: style.text
+                else -> style.text
+            })
         }
-        if (grouped) {
-            val interactionSource = remember { MutableInteractionSource() }
-            val press = if (style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Modifier.glassPress(interactionSource)
-            } else {
-                Modifier.indication(interactionSource, SinkFeedback())
-            }
-            Box(
-                Modifier.size(48.dp).clickable(
-                    interactionSource = interactionSource, indication = null, enabled = enabled,
-                    role = Role.Button, onClick = onClick,
-                ).then(press).clip(CircleShape).indication(interactionSource, LocalIndication.current),
-                contentAlignment = Alignment.Center,
-            ) { icon() }
-        } else if (enabled && style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            GlassIconButton(onClick = onClick, size = 48.dp, shadow = Os4ControlShadow, content = icon)
+    }
+    if (!grouped) {
+        MeowraIconButton(onClick, Modifier.size(48.dp), enabled, highlighted = save, floatingSize = 48.dp,
+            backgroundColor = style.surface, content = icon)
+    } else if (style.appearance == Appearance.Material) {
+        FilledTonalIconButton(
+            onClick, IconButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape),
+            Modifier.size(48.dp), enabled = enabled,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                disabledContainerColor = Color.Transparent,
+            ),
+            content = icon,
+        )
+    } else {
+        val interactionSource = remember { MutableInteractionSource() }
+        val press = if (style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Modifier.glassPress(interactionSource)
         } else {
-            MiuixIconButton(
-                onClick = onClick, modifier = Modifier.size(48.dp), enabled = enabled,
-                backgroundColor = style.surface, content = icon,
-            )
+            Modifier.indication(interactionSource, SinkFeedback())
         }
+        Box(
+            Modifier.size(48.dp).clickable(
+                interactionSource = interactionSource, indication = null, enabled = enabled,
+                role = Role.Button, onClick = onClick,
+            ).then(press).clip(CircleShape).indication(interactionSource, LocalIndication.current),
+            contentAlignment = Alignment.Center,
+        ) { icon() }
     }
 }

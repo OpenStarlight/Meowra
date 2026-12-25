@@ -30,12 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,29 +69,28 @@ import cn.starlight.meowra.ui.GalleryAlbumChangeResult
 import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.LocalMeowraStyle
+import cn.starlight.meowra.ui.widget.ContentSystemBars
 import cn.starlight.meowra.ui.widget.GalleryDetailTopBar
 import cn.starlight.meowra.ui.widget.GalleryPictureAction
 import cn.starlight.meowra.ui.widget.GalleryPictureGlassMenu
 import cn.starlight.meowra.ui.widget.GalleryPictureGlassPopup
 import cn.starlight.meowra.ui.widget.GalleryPictureToolbarAction
-import cn.starlight.meowra.ui.widget.ContentSystemBars
-import cn.starlight.meowra.ui.widget.contentSafeDrawing
 import cn.starlight.meowra.ui.widget.LayeredBackdrop
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
-import cn.starlight.meowra.ui.widget.os4TextFieldColors
+import cn.starlight.meowra.ui.widget.MeowraTextField
+import cn.starlight.meowra.ui.widget.contentSafeDrawing
 import cn.starlight.meowra.ui.widget.rememberGalleryBitmap
-import cn.starlight.meowra.util.galleryShareUri
+import cn.starlight.meowra.ui.widget.topBarBlur
 import cn.starlight.meowra.util.galleryFitWidthZoom
+import cn.starlight.meowra.util.galleryShareUri
+import java.util.Date
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.Backdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.Delete
@@ -106,9 +100,6 @@ import top.yukonga.miuix.kmp.icon.symbol.Pin
 import top.yukonga.miuix.kmp.icon.symbol.RotateLeft
 import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.symbol.Symbol
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import java.util.Date
-import kotlin.math.abs
 
 @Composable
 internal fun GalleryImageScreen(
@@ -122,6 +113,7 @@ internal fun GalleryImageScreen(
     authorizeOperation: (() -> Unit) -> Unit,
     canUseAlbum: () -> Boolean,
     showBackground: Boolean = false,
+    blurTop: Boolean,
     backdrop: Backdrop? = null,
     active: Boolean = true,
     editedImageId: String? = null,
@@ -187,7 +179,7 @@ internal fun GalleryImageScreen(
             "${DateFormat.getMediumDateFormat(context).format(date)} · ${DateFormat.getTimeFormat(context).format(date)}"
         }
     }
-    val imageBackdrop = if (glass) rememberLayerBackdrop() else null
+    val imageBackdrop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (glass || blurTop)) rememberLayerBackdrop() else null
     val toolbarBackdrop = if (showBackground && backdrop != null && imageBackdrop != null) {
         remember(backdrop, imageBackdrop) { LayeredBackdrop(backdrop, imageBackdrop) }
     } else imageBackdrop
@@ -198,13 +190,13 @@ internal fun GalleryImageScreen(
         authorizeAlbum = authorizeAlbum, authorizeOperation = authorizeOperation, canUseAlbum = canUseAlbum,
     ) { pictureActions, enabled ->
         val back: @Composable () -> Unit = {
-            GalleryHeaderButton(MiuixIcons.Symbol.ChevronBackward, R.string.navigate_back, mirrored = rtl,
+            GalleryIconButton(MiuixIcons.Symbol.ChevronBackward, R.string.navigate_back, mirrored = rtl,
                 enabled = active && showControls,
                 onClick = { if (!pager.isScrollInProgress) onBack() },
             )
         }
         val actions: @Composable RowScope.() -> Unit = {
-            GalleryHeaderButton(
+            GalleryIconButton(
                 MiuixIcons.Symbol.RotateLeft, R.string.gallery_rotate_screen,
                 enabled = active && showControls && onRotate != null && enabled,
                 onClick = { if (!pager.isScrollInProgress) onRotate?.invoke() },
@@ -249,11 +241,11 @@ internal fun GalleryImageScreen(
                         .then(if (showControls) Modifier else Modifier.semantics { hideFromAccessibility() })
                     Box(
                         Modifier.align(Alignment.TopCenter).fillMaxWidth().height(controlHeight)
-                            .clipToBounds().then(fade),
+                            .clipToBounds().then(fade).topBarBlur(toolbarBackdrop.takeIf { blurTop }, style.background),
                     ) {
                         GalleryDetailTopBar(
                             headerImage.name, savedTime, navigationIcon = back, actions = actions,
-                            backdrop = backdrop.takeIf { showBackground }, transparentContainer = true,
+                            backdrop = if (blurTop) toolbarBackdrop else backdrop.takeIf { showBackground }, transparentContainer = true,
                             titlePage = pager.currentPage,
                         )
                     }
@@ -444,18 +436,7 @@ internal fun GalleryPictureActions(
                 }
             },
         ) {
-            val label = stringResource(R.string.config_name)
-            when {
-                material -> OutlinedTextField(
-                    field, Modifier.fillMaxWidth(), label = { Text(label) }, lineLimits = TextFieldLineLimits.SingleLine,
-                )
-                appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> GlassTextField(
-                    field, Modifier.fillMaxWidth(), colors = os4TextFieldColors(), label = label, lineLimits = TextFieldLineLimits.SingleLine,
-                )
-                else -> MiuixTextField(
-                    field, Modifier.fillMaxWidth(), label = label, lineLimits = TextFieldLineLimits.SingleLine,
-                )
-            }
+            MeowraTextField(field, stringResource(R.string.config_name))
         }
     }
     if (deleting) {
@@ -573,29 +554,5 @@ private fun ZoomableGalleryImage(image: GalleryImage, modifier: Modifier, onTap:
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun GalleryHeaderButton(
-    icon: VariableSymbol,
-    label: Int,
-    mirrored: Boolean = false,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val style = LocalMeowraStyle.current
-    val description = stringResource(label)
-    val content: @Composable () -> Unit = {
-        Symbol(icon, description, Modifier.size(22.dp).graphicsLayer { if (mirrored) scaleX = -1f },
-            tint = if (enabled) style.text else style.secondaryText.copy(alpha = 0.5f))
-    }
-    when {
-        style.appearance == Appearance.Material -> FilledTonalIconButton(
-            onClick, IconButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape), enabled = enabled, content = content,
-        )
-        style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
-            GlassIconButton(onClick = { if (enabled) onClick() }, content = content)
-        else -> MiuixIconButton(onClick = onClick, enabled = enabled, content = content)
     }
 }

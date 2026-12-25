@@ -69,7 +69,7 @@ internal fun HomeContent(
     onStart: () -> Unit,
 ) {
     val style = LocalMeowraStyle.current
-    val colors = postcard.theme.colors()
+    val colors = postcard.colors
     val action = stringResource(when {
         enabledConfigurations.isNotEmpty() -> R.string.home_start
         configurationCount > 0 -> R.string.home_choose_configuration
@@ -104,13 +104,13 @@ internal fun HomeContent(
                 translationY = 12.dp.toPx() * remaining
                 rotationZ = -1.6f * remaining
             }.clip(style.panelShape).background(colors.paper)
-            .border(1.dp, colors.ink.copy(alpha = 0.16f), style.panelShape)
+            .border(colors.border, style.panelShape)
             .clickable(interactionSource = interaction, role = Role.Button, onClickLabel = action, onClick = onStart),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().clipToBounds()) {
             val inset = if (maxWidth < 340.dp) 18.dp else 24.dp
             val artHeight = (maxWidth / 1.5f).coerceIn(164.dp, 340.dp)
-            HomePostcardScene(Modifier.matchParentSize(), postcard, colors, motionActive && visible, pressed)
+            HomePostcardScene(Modifier.matchParentSize(), postcard, motionActive && visible, pressed)
             Column(
                 Modifier.fillMaxWidth(0.45f).heightIn(min = artHeight).align(AbsoluteAlignment.CenterLeft)
                     .absolutePadding(left = inset, right = 4.dp, top = 14.dp, bottom = 16.dp),

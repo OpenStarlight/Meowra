@@ -43,7 +43,6 @@ import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -160,7 +159,7 @@ internal fun RowScope.GalleryPictureToolbarAction(
                 expanded && enabled, { expanded = false },
                 popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Above),
             ) {
-                DropdownMenuGroup(MenuDefaults.groupShape(index = 0, count = 1)) {
+                DropdownMenuGroup(MenuDefaults.groupShape(index = 0, count = 1), border = LocalMeowraStyle.current.postcard?.border) {
                     action.options.forEachIndexed { index, (label, _) ->
                         DropdownMenuItem(
                             onClick = { select(index) }, text = { Text(stringResource(label)) },
@@ -174,7 +173,7 @@ internal fun RowScope.GalleryPictureToolbarAction(
                 show = expanded && enabled, onDismissRequest = { expanded = false },
                 alignment = PopupPositionProvider.Align.End,
             ) {
-                ListPopupColumn {
+                MeowraListPopupColumn {
                     action.options.forEachIndexed { index, (label, _) ->
                         DropdownImpl(stringResource(label), action.options.size, false, index, onSelectedIndexChange = select)
                     }
@@ -215,7 +214,7 @@ internal fun BoxScope.GalleryPictureGlassPopup(
     LaunchedEffect(menu, enabled) { if (!enabled) menu.close() }
     GlassPopup(
         menu.expanded && enabled, menu::close, menu.anchor, backdrop,
-        visuals = GlassPopupDefaults.visuals(shadow = Os4ControlShadow),
+        modifier = Modifier.postcardBorder(GlassPopupDefaults.CornerRadius), visuals = meowraPopupVisuals(),
     ) {
         action.options.forEach { (label, execute) ->
             GlassPopupItem(stringResource(label), enabled = menu.expanded && enabled, onClick = {

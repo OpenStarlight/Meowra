@@ -14,7 +14,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,8 +41,9 @@ import cn.starlight.meowra.hook.HookSettings
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.LocalBackgroundCardAlpha
 import cn.starlight.meowra.ui.LocalMeowraStyle
+import cn.starlight.meowra.ui.widget.MeowraSwitch
 import cn.starlight.meowra.ui.widget.SettingGroup
-import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
+import cn.starlight.meowra.ui.widget.postcardBorder
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassCardDefaults
@@ -104,8 +104,7 @@ private fun HookCard(target: HookSettings.Target) {
                         MiuixText(version, color = style.secondaryText, style = style.caption, fontSize = 12.sp, lineHeight = 17.sp)
                     }
                 }
-                if (material) Switch(checked, onCheckedChange = null, enabled = enabled)
-                else MiuixSwitch(checked, onCheckedChange = null, enabled = enabled)
+                MeowraSwitch(checked, null, enabled = enabled, showIcon = false)
             }
             if (material) Text(summary, details, color = style.secondaryText, style = style.caption)
             else MiuixText(summary, details, color = style.secondaryText, style = style.caption, fontSize = 14.sp)
@@ -118,11 +117,12 @@ private fun HookCard(target: HookSettings.Target) {
     }
     when {
         material -> Card(
-            shape = MaterialTheme.shapes.extraLarge,
+            shape = MaterialTheme.shapes.extraLarge, border = style.postcard?.border,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = LocalBackgroundCardAlpha.current)),
         ) { content() }
         style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
             GlassCard(
+                modifier = Modifier.postcardBorder(GlassCardDefaults.CornerRadius),
                 insideMargin = PaddingValues(0.dp),
                 colors = GlassCardDefaults.colors(color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = LocalBackgroundCardAlpha.current)),
             ) { content() }

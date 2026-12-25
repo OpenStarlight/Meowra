@@ -42,7 +42,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
@@ -51,11 +53,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularWavyProgressIndicator
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -78,9 +76,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
@@ -106,8 +104,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -127,19 +125,26 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.pm.PackageInfoCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import cn.starlight.meowra.R
 import cn.starlight.meowra.browser.BrowserSession
-import cn.starlight.meowra.browser.BrowserSource
 import cn.starlight.meowra.browser.BrowserSettings
+import cn.starlight.meowra.browser.BrowserSource
 import cn.starlight.meowra.ui.*
 import cn.starlight.meowra.ui.widget.*
 import cn.starlight.meowra.util.*
 import cn.starlight.meowra.util.gallery.PrivateAlbumAuthTimeout
 import cn.starlight.meowra.util.gallery.PrivateAlbumSession
+import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -148,21 +153,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator as MiuixProgressIndicator
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
-import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
-import top.yukonga.miuix.kmp.basic.CircularProgressIndicator as MiuixProgressIndicator
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
-import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
-import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AppSettings
 import top.yukonga.miuix.kmp.icon.symbol.BottomSplitScreen1
@@ -171,18 +170,16 @@ import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.DisplayBrightness
 import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Hide
-import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.Lock
 import top.yukonga.miuix.kmp.icon.symbol.Next
-import top.yukonga.miuix.kmp.icon.symbol.OpenWithOtherApp
-import top.yukonga.miuix.kmp.icon.symbol.Rocket
+import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Slideshow
 import top.yukonga.miuix.kmp.icon.symbol.Sort2
-import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Theme
 import top.yukonga.miuix.kmp.icon.symbol.ThemeCategories
 import top.yukonga.miuix.kmp.icon.symbol.Translate
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.nav.core.LocalNavTransitionScope
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
@@ -200,13 +197,6 @@ import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import top.yukonga.miuix.kmp.utils.pagerGestureOverride
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
-import java.util.UUID
-import kotlin.coroutines.resume
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.time.Duration.Companion.milliseconds
 
 private data object MainRoute : NavKey
 private data object ThemeRoute : NavKey
@@ -277,6 +267,7 @@ internal fun MeowraScreen(
     page: MeowraPage,
     homePostcard: HomePostcard,
     homePostcardTheme: HomePostcardTheme?,
+    fullPostcardTheme: Boolean,
     appearance: Appearance,
     language: AppLanguage,
     themeMode: ThemeMode,
@@ -312,6 +303,7 @@ internal fun MeowraScreen(
     onLanguageChange: (AppLanguage) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onHomePostcardThemeChange: (HomePostcardTheme?) -> Unit,
+    onFullPostcardThemeChange: (Boolean) -> Unit,
     onPaletteChange: (PaletteSettings) -> Unit,
     onBottomBarChange: (BottomBarSettings) -> Unit,
     onInteractionChange: (InteractionSettings) -> Unit,
@@ -340,6 +332,7 @@ internal fun MeowraScreen(
     val pageGutter = if (material) 16.dp else 12.dp
     val supportsEffects = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val glassUi = appearance == Appearance.MiuixGlass && supportsEffects
+    val blurTop = supportsEffects && bottomBar.blur
     val artworkBackdrop = if (hasArtwork && supportsEffects && (bottomBar.blur || bottomBar.glass || !material)) {
         rememberLayerBackdrop()
     } else null
@@ -533,7 +526,25 @@ internal fun MeowraScreen(
     var requestedTab by remember(pager) { mutableStateOf<Int?>(null) }
     val albumGridState = rememberLazyGridState()
     val windowSize = LocalWindowInfo.current.containerSize
-    val photoSize = (windowSize.width / 4).coerceIn(192, 384)
+    val photoSize = (windowSize.width / 4).coerceIn(192, 384).let { IntSize(it, it) }
+    val albumColumns = with(LocalDensity.current) {
+        remember(fullPostcardTheme, fontScale) {
+            if (fullPostcardTheme) GridCells.Adaptive(128.dp * fontScale.coerceIn(1f, 1.5f)) else GridCells.Fixed(3)
+        }
+    }
+    val coverSize = with(LocalDensity.current) {
+        val safe = WindowInsets.safeDrawing
+        val direction = LocalLayoutDirection.current
+        val width = windowSize.width - safe.getLeft(this, direction) - safe.getRight(this, direction)
+        val available = minOf(width, 680.dp.roundToPx()) - 2 * pageGutter.roundToPx()
+        remember(available, albumColumns, this) {
+            val cell = with(albumColumns) { calculateCrossAxisCellSizes(available.coerceAtLeast(1), 10.dp.roundToPx()).first() }
+            val imageWidth = if (fullPostcardTheme) cell - 2 * 8.dp.roundToPx() else cell
+            // 封面高度向上取整到 64 像素，避免窗口微调时重复解码
+            val height = (((imageWidth / GalleryCoverAspect).roundToInt() + 63) / 64 * 64).coerceIn(384, 1024)
+            IntSize((height * GalleryCoverAspect).roundToInt(), height)
+        }
+    }
     val selectTab: (Int) -> Unit = remember(pager, scope) {
         var pending: Job? = null
         val select: (Int) -> Unit = { target ->
@@ -685,7 +696,9 @@ internal fun MeowraScreen(
         if (MeowraMainPages[pager.currentPage] != MeowraPage.Gallery) contextAlbumId = null
     }
 
-    val pageContent: @Composable (MeowraPage, Boolean, GalleryAlbumEditorRoute?) -> Unit = { destination, active, albumEditor ->
+    val journal = homePostcard.colors.takeIf { fullPostcardTheme }
+    val pageContent: @Composable (MeowraPage, Boolean, GalleryAlbumEditorRoute?) -> Unit = {
+        destination, active, albumEditor ->
         val density = LocalDensity.current
         val focusManager = LocalFocusManager.current
         val isSubpage = destination !in MeowraMainPages
@@ -753,19 +766,31 @@ internal fun MeowraScreen(
         val backdrop = if (!isAbout && artworkBackdrop != null && contentBackdrop != null) {
             remember(artworkBackdrop, contentBackdrop) { LayeredBackdrop(artworkBackdrop, contentBackdrop) }
         } else contentBackdrop
-        val themeLabels = if (destination == MeowraPage.Theme) {
-            ThemeTab.entries.map { stringResource(it.label) }
-        } else emptyList()
-        val themePager = if (themeLabels.isNotEmpty()) rememberPagerState { themeLabels.size } else null
-        val galleryGrid = if (destination == MeowraPage.Gallery) albumGridState else null
-        val fixedTopInset = searchQuery != null || isSubpage && (!material || themePager != null)
-        val scrollStates = if (themePager == null) listOf(rememberScrollState()) else {
-            themeLabels.indices.map { index -> key(index) { rememberScrollState() } }
+        val themePages = when {
+            destination != MeowraPage.Theme -> emptyList()
+            fullPostcardTheme -> remember { ThemeTab.entries.filterNot { it == ThemeTab.Colors } }
+            else -> ThemeTab.entries
         }
-        val isScrolled by remember(themePager, scrollStates, galleryGrid) {
+        val themePager = if (themePages.isNotEmpty()) rememberPagerState { themePages.size } else null
+        val galleryGrid = if (destination == MeowraPage.Gallery) albumGridState else null
+        val configurationList = if (destination == MeowraPage.Configurations) rememberLazyListState() else null
+        val createAlbum: () -> Unit = {
+            if (stack.lastOrNull() == MainRoute) {
+                focusManager.clearFocus()
+                openAlbumEditor(null, null)
+            }
+        }
+        // 模糊取样需要滚动内容经过整个顶栏，顶部留白放进滚动区域
+        val fixedTopInset = !blurTop && (searchQuery != null || isAbout || isSubpage && (!material || themePager != null))
+        val scrollStates = when {
+            configurationList != null || galleryGrid != null -> emptyList()
+            themePager == null -> listOf(rememberScrollState())
+            else -> themePages.map { tab -> key(tab) { rememberScrollState() } }
+        }
+        val isScrolled by remember(themePager, scrollStates, galleryGrid, configurationList) {
             derivedStateOf {
-                galleryGrid?.let { it.firstVisibleItemIndex > 0 || it.firstVisibleItemScrollOffset > 0 }
-                    ?: (scrollStates[(themePager?.currentPage ?: 0).coerceAtMost(scrollStates.lastIndex)].value > 0)
+                configurationList?.canScrollBackward ?: galleryGrid?.canScrollBackward
+                    ?: scrollStates[(themePager?.currentPage ?: 0).coerceAtMost(scrollStates.lastIndex)].canScrollBackward
             }
         }
         val materialScroll = when {
@@ -846,18 +871,7 @@ internal fun MeowraScreen(
                             }
                         },
                     )
-                    MeowraPage.Configurations -> ConfigurationList(
-                        configurations = configurations,
-                        searchQuery = configurationQuery.trim(),
-                        onToggle = { id, enabled -> onConfigurationsChange(configurations.setEnabled(id, enabled)) },
-                        onEdit = {
-                            focusManager.clearFocus()
-                            editingConfigurationId = it
-                            navigate(MeowraPage.ConfigurationEditor)
-                        },
-                        onDelete = { onConfigurationsChange(configurations.delete(it)) },
-                    )
-                    MeowraPage.Gallery -> Unit
+                    MeowraPage.Configurations, MeowraPage.Gallery -> Unit
                     MeowraPage.ConfigurationEditor -> ConfigurationEditor(
                         checkNotNull(editorFields), active = stack.lastOrNull() == ConfigurationEditorRoute,
                     )
@@ -913,7 +927,7 @@ internal fun MeowraScreen(
                             )
                         }
                     } else if (material) CircularWavyProgressIndicator() else MiuixProgressIndicator()
-                    MeowraPage.About -> AboutContent(version, checkNotNull(aboutPhase), scroll) { navigate(MeowraPage.References) }
+                    MeowraPage.About -> AboutContent(version, checkNotNull(aboutPhase), scroll, journal) { navigate(MeowraPage.References) }
                     MeowraPage.References -> ReferencesContent()
                     MeowraPage.BrowserSettings -> BrowserSettingsContent(
                         browserSettings, glassBackdrop = if (glassUi) backdrop else null,
@@ -970,98 +984,34 @@ internal fun MeowraScreen(
                                 },
                             )
                         }
-                        SettingGroup {
-                            SettingRow(
-                                R.string.browser_settings, 0, 2,
-                                iconRes = R.drawable.ic_settings_browser,
-                                summary = stringResource(R.string.browser_settings_summary),
-                                onClick = { navigate(MeowraPage.BrowserSettings) },
-                                trailing = {
-                                    Symbol(
-                                        MiuixIcons.Symbol.Next, null,
-                                        Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                                        tint = secondaryText,
-                                    )
-                                },
-                            )
-                            SettingRow(
-                                R.string.gallery_settings, 1, 2,
-                                iconRes = R.drawable.ic_nav_gallery,
-                                summary = stringResource(R.string.gallery_settings_summary),
-                                onClick = { navigate(MeowraPage.GallerySettings) },
-                                trailing = {
-                                    Symbol(
-                                        MiuixIcons.Symbol.Next, null,
-                                        Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                                        tint = secondaryText,
-                                    )
-                                },
-                            )
-                        }
-                        SettingGroup {
-                            SettingRow(
-                                R.string.extension_settings, 0, 2,
-                                icon = MiuixIcons.Symbol.Rocket,
-                                summary = stringResource(R.string.extension_settings_summary),
-                                onClick = { navigate(MeowraPage.ExtensionSettings) },
-                                trailing = {
-                                    Symbol(
-                                        MiuixIcons.Symbol.Next, null,
-                                        Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                                        tint = secondaryText,
-                                    )
-                                },
-                            )
-                            SettingRow(
-                                R.string.hook_settings, 1, 2,
-                                icon = MiuixIcons.Symbol.OpenWithOtherApp,
-                                summary = stringResource(R.string.hook_settings_summary),
-                                onClick = { navigate(MeowraPage.HookSettings) },
-                                trailing = {
-                                    Symbol(
-                                        MiuixIcons.Symbol.Next, null,
-                                        Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                                        tint = secondaryText,
-                                    )
-                                },
-                            )
-                        }
-                        SettingGroup {
-                            SettingRow(
-                                R.string.settings_about, 0, 1,
-                                icon = MiuixIcons.Symbol.Info,
-                                summary = stringResource(R.string.settings_about_summary),
-                                onClick = { navigate(MeowraPage.About) },
-                                trailing = {
-                                    Symbol(
-                                        MiuixIcons.Symbol.Next, null,
-                                        Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                                        tint = secondaryText,
-                                    )
-                                },
-                            )
-                        }
+                        SettingsLinks(version, navigate)
                     }
                     MeowraPage.Theme -> {
                         val choiceBackdrop = if (glassUi) backdrop else null
-                        when (ThemeTab.entries[tabIndex]) {
+                        when (themePages[tabIndex]) {
                             ThemeTab.General -> SettingGroup {
                                 SettingCombo(
                                     R.string.theme_mode, ThemeMode.entries.map { stringResource(it.label) },
-                                    themeMode.ordinal, 0, 3, choiceBackdrop,
+                                    themeMode.ordinal, 0, 4, choiceBackdrop,
                                     icon = MiuixIcons.Symbol.DisplayBrightness,
                                 ) { onThemeModeChange(ThemeMode.entries[it]) }
                                 val homeStyles = listOf<HomePostcardTheme?>(null) + HomePostcardTheme.entries
                                 SettingCombo(
                                     R.string.home_style, homeStyles.map { stringResource(it?.label ?: R.string.home_style_random) },
-                                    homeStyles.indexOf(homePostcardTheme), 1, 3, choiceBackdrop,
+                                    homeStyles.indexOf(homePostcardTheme), 1, 4, choiceBackdrop,
                                     iconRes = R.drawable.ic_nav_home,
                                 ) { onHomePostcardThemeChange(homeStyles[it]) }
+                                SettingRow(
+                                    R.string.full_postcard_theme, 2, 4,
+                                    icon = MiuixIcons.Symbol.Theme,
+                                    summary = stringResource(R.string.full_postcard_theme_summary),
+                                    checked = fullPostcardTheme, onCheckedChange = onFullPostcardThemeChange,
+                                )
                                 SettingSlider(
                                     R.string.settings_page_scale, R.string.settings_page_scale_summary,
                                     interaction.pageScale, 80f..110f, true,
                                     { onInteractionChange(interaction.copy(pageScale = it)) },
-                                    index = 2, count = 3,
+                                    index = 3, count = 4,
                                     miuixKeyPoints = listOf(80f, 90f, 100f, 110f),
                                     iconRes = R.drawable.ic_gesture_aspect_ratio,
                                 )
@@ -1145,11 +1095,7 @@ internal fun MeowraScreen(
                                     SettingRow(
                                         R.string.bottom_bar_blur, 0, 2, checked = bottomBar.blur, enabled = supportsEffects,
                                         iconRes = R.drawable.ic_background_blur_on,
-                                        summary = stringResource(when {
-                                            !supportsEffects -> R.string.bottom_bar_effects_support
-                                            material && bottomBar.floating -> R.string.top_bar_blur_summary
-                                            else -> R.string.bottom_bar_blur_summary
-                                        }),
+                                        summary = stringResource(if (supportsEffects) R.string.bottom_bar_blur_summary else R.string.bottom_bar_effects_support),
                                         onCheckedChange = { onBottomBarChange(bottomBar.copy(blur = it)) },
                                     )
                                     SettingRow(
@@ -1177,15 +1123,9 @@ internal fun MeowraScreen(
                                                 val icon: @Composable () -> Unit = {
                                                     Symbol(MiuixIcons.Symbol.Close1, null, Modifier.size(18.dp), tint = secondaryText)
                                                 }
-                                                if (material) FilledTonalIconButton(
-                                                    clearPicture,
-                                                    IconButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape),
-                                                    modifier, enabled = !busy, content = icon,
-                                                ) else if (glassUi && !busy) {
-                                                    // 只采样独立背景层，避免把按钮自身录入玻璃的采样源
-                                                    GlassIconButton(onClick = clearPicture, modifier = modifier, backdrop = artworkBackdrop,
-                                                        size = 36.dp, shadow = Os4ControlShadow, content = icon)
-                                                } else MiuixIconButton(onClick = clearPicture, modifier = modifier, enabled = !busy, content = icon)
+                                                // 只采样独立背景层，避免把按钮自身录入玻璃的采样源
+                                                MeowraIconButton(clearPicture, modifier, enabled = !busy, backdrop = artworkBackdrop,
+                                                    floatingSize = 36.dp, content = icon)
                                             }
                                         } else null,
                                     )
@@ -1294,26 +1234,45 @@ internal fun MeowraScreen(
                 contentAlignment = Alignment.TopCenter,
             ) {
                 if (aboutPhase != null) {
-                    AboutBackdrop(Modifier.matchParentSize(), aboutPhase)
+                    if (journal == null) AboutBackdrop(Modifier.matchParentSize(), aboutPhase)
+                    else MeowraTheme(appearance, journal.dark, palette) {
+                        AboutBackdrop(Modifier.matchParentSize(), aboutPhase)
+                    }
                     Box(
                         Modifier.fillMaxSize().then(
-                            if (!material) Modifier.padding(top = with(density) { topHeight.toDp() }).clipToBounds()
+                            if (fixedTopInset) Modifier.padding(top = with(density) { topHeight.toDp() }).clipToBounds()
                             else Modifier,
                         ),
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         panel(0, scrollStates[0])
                     }
+                } else if (configurationList != null) {
+                    ConfigurationList(
+                        configurations = configurations,
+                        state = configurationList, contentPadding = contentPadding,
+                        modifier = Modifier.widthIn(max = 560.dp).fillMaxSize(),
+                        searchQuery = configurationQuery.trim(),
+                        onToggle = { id, enabled -> onConfigurationsChange(configurations.setEnabled(id, enabled)) },
+                        onEdit = {
+                            focusManager.clearFocus()
+                            editingConfigurationId = it
+                            navigate(MeowraPage.ConfigurationEditor)
+                        },
+                        onDelete = { onConfigurationsChange(configurations.delete(it)) },
+                    )
                 } else if (galleryGrid != null) {
                     val previewScope = rememberCoroutineScope()
                     GalleryList(
-                        gallery, contentPadding,
-                            contextAlbumId = contextAlbumId,
-                            onContextAlbumChange = {
-                                if (stack.lastOrNull() == MainRoute && MeowraMainPages[pager.currentPage] == MeowraPage.Gallery) {
-                                    contextAlbumId = it
-                                }
-                            },
+                        gallery, contentPadding, albumColumns, coverSize,
+                        journal = journal,
+                        onCreate = createAlbum,
+                        contextAlbumId = contextAlbumId,
+                        onContextAlbumChange = {
+                            if (stack.lastOrNull() == MainRoute && MeowraMainPages[pager.currentPage] == MeowraPage.Gallery) {
+                                contextAlbumId = it
+                            }
+                        },
                         onOpen = { album ->
                             if (stack.lastOrNull() == MainRoute) {
                                 authorizeAlbum(album) {
@@ -1342,6 +1301,7 @@ internal fun MeowraScreen(
                 } else {
                     HorizontalPager(
                         state = themePager,
+                        key = { themePages[it].name },
                         modifier = Modifier.fillMaxSize(),
                         beyondViewportPageCount = 1,
                         overscrollEffect = null,
@@ -1365,17 +1325,7 @@ internal fun MeowraScreen(
                         )
                     }
                     val modifier = Modifier.semantics { contentDescription = description }
-                    if (material) {
-                        FilledTonalIconButton(
-                            onClick = onBack,
-                            shapes = IconButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape),
-                            modifier = modifier, content = icon,
-                        )
-                    } else if (glassUi) {
-                        GlassIconButton(onClick = onBack, modifier = modifier, content = icon)
-                    } else {
-                        MiuixIconButton(onClick = onBack, modifier = modifier, content = icon)
-                    }
+                    MeowraIconButton(onBack, modifier, content = icon)
                 }
             }
             val editorActions: @Composable RowScope.() -> Unit = {
@@ -1480,135 +1430,118 @@ internal fun MeowraScreen(
                 albumEditor?.albumId != null -> stringResource(R.string.gallery_edit)
                 else -> destination.title()
             }
-            var topModifier = Modifier.fillMaxWidth().then(
-                if (themePager == null && searchQuery == null) Modifier.onSizeChanged { topHeight = it.height } else Modifier,
-            )
-            if (supportsEffects && backdrop != null && bottomBar.blur && !glassUi && active) {
-                topModifier = topModifier.barBlur(backdrop, canvas, ProgressiveBlur.Top)
-            }
-            val topBar: @Composable () -> Unit = {
-                val centerObstruction = if (isSubpage) Dp.Infinity else Dp.Unspecified
-                when {
-                    material -> {
-                        val colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = if (isAbout || hasArtwork || supportsEffects && bottomBar.blur && active) Color.Transparent else canvas,
-                            scrolledContainerColor = if (supportsEffects && bottomBar.blur && active) Color.Transparent else surface.copy(alpha = if (isAbout) 1f else cardAlpha),
-                        )
-                        if (isSubpage) {
-                            TopAppBar(
-                                title = {
-                                    Text(
-                                        title, Modifier.padding(start = 6.dp).semantics { heading() },
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    )
+            val topControls: @Composable () -> Unit = {
+                if (searchQuery != null) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        key(destination) {
+                            PageSearchBar(
+                                query = searchQuery,
+                                onQueryChange = {
+                                    if (destination == MeowraPage.Gallery) {
+                                        albumQuery = it
+                                        contextAlbumId = null
+                                        galleryGrid?.requestScrollToItem(0)
+                                    } else {
+                                        configurationQuery = it
+                                        configurationList?.requestScrollToItem(0)
+                                    }
                                 },
-                                subtitle = {},
-                                modifier = topModifier,
-                                navigationIcon = backIcon,
-                                actions = editorActions,
-                                scrollBehavior = materialScroll,
-                                colors = colors,
-                            )
-                        } else {
-                            LargeFlexibleTopAppBar(
-                                title = { Text(title, Modifier.semantics { heading() }) },
-                                modifier = topModifier,
-                                navigationIcon = backIcon,
-                                scrollBehavior = materialScroll,
-                                colors = colors,
+                                placeholder = stringResource(if (destination == MeowraPage.Gallery) R.string.search_albums else R.string.search_configurations),
+                                modifier = Modifier.widthIn(max = if (destination == MeowraPage.Gallery) 680.dp else 560.dp)
+                                    .padding(horizontal = pageGutter, vertical = 4.dp),
                             )
                         }
                     }
-                    glassUi -> GlassTopAppBar(
-                        title = title,
-                        modifier = topModifier,
-                        expandable = !isSubpage,
-                        isContentScrolled = isScrolled,
-                        backdrop = backdrop.takeIf { active },
-                        bandBrush = if (isAbout) SolidColor(Color.Transparent) else GlassTopAppBarDefaults.bandBrush(MiuixTheme.colorScheme.surface),
-                        progressiveBlur = bottomBar.blur && active,
-                        scrollBehavior = miuixScroll,
-                        navigationIcon = backIcon,
-                        actions = editorActions,
-                        buttonShadow = Os4ControlShadow,
-                        centerObstructionStart = centerObstruction,
-                    )
-                    else -> MiuixTopAppBar(
-                        title = title, modifier = topModifier, scrollBehavior = miuixScroll,
-                        expandable = !isSubpage,
-                        color = if (isAbout || hasArtwork || supportsEffects && bottomBar.blur && active) Color.Transparent else canvas,
-                        navigationIcon = backIcon,
-                        actions = editorActions,
-                        centerObstructionStart = centerObstruction,
-                    )
-                }
-            }
-            if (searchQuery != null) {
-                Column(
-                    Modifier.fillMaxWidth().onSizeChanged { topHeight = it.height },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    topBar()
-                    key(destination) {
-                        PageSearchBar(
-                            query = searchQuery,
-                            onQueryChange = {
-                                if (destination == MeowraPage.Gallery) {
-                                    albumQuery = it
-                                    contextAlbumId = null
-                                    galleryGrid?.requestScrollToItem(0)
-                                } else {
-                                    configurationQuery = it
-                                    scope.launch { scrollStates[0].scrollTo(0) }
-                                }
-                            },
-                            placeholder = stringResource(if (destination == MeowraPage.Gallery) R.string.search_albums else R.string.search_configurations),
-                            modifier = Modifier.widthIn(max = if (destination == MeowraPage.Gallery) 680.dp else 560.dp)
-                                .padding(horizontal = pageGutter, vertical = 4.dp),
-                        )
-                    }
-                }
-            } else if (themePager == null) {
-                topBar()
-            } else {
-                val tabScope = rememberCoroutineScope()
-                Column(
-                    Modifier.fillMaxWidth().onSizeChanged { topHeight = it.height },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    topBar()
+                } else if (themePager != null) {
+                    val tabScope = rememberCoroutineScope()
                     ThemeTabBar(
-                        themeLabels, themePager.currentPage.coerceAtMost(themeLabels.lastIndex),
-                        backdrop, isScrolled, hasArtwork, pageGutter,
+                        labels = ThemeTab.entries.map { stringResource(it.label) },
+                        selected = themePages[themePager.currentPage.coerceAtMost(themePages.lastIndex)].ordinal,
+                        disabledIndex = ThemeTab.Colors.ordinal.takeIf { fullPostcardTheme },
+                        backdrop = backdrop, scrolled = isScrolled,
+                        transparentContainer = hasArtwork || blurTop, pageGutter = pageGutter,
                         onSelect = { index ->
-                            tabScope.launch {
-                                themePager.animateScrollToPage(index, animationSpec = PagerNavigationSpringSpec)
+                            val target = themePages.indexOf(ThemeTab.entries[index])
+                            if (target >= 0) tabScope.launch {
+                                themePager.animateScrollToPage(target, animationSpec = PagerNavigationSpringSpec)
                             }
                         },
                     )
                 }
             }
-            if (destination == MeowraPage.Configurations) {
-                ConfigurationAddButton(
-                    onClick = {
-                        focusManager.clearFocus()
-                        editingConfigurationId = null
-                        navigate(MeowraPage.ConfigurationEditor)
-                    },
-                    backdrop = backdrop,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(
-                        end = pageGutter,
-                        bottom = maxOf(with(density) { barHeight.toDp() }, bottomInset + 64.dp) + 16.dp,
-                    ),
+            val topModifier = Modifier.fillMaxWidth().onSizeChanged { topHeight = it.height }
+                .topBarBlur(backdrop.takeIf { blurTop && !glassUi }, if (isAbout) Color.Transparent else canvas,
+                    extended = searchQuery != null || themePager != null)
+            val centerObstruction = if (isSubpage) Dp.Infinity else Dp.Unspecified
+            when {
+                material -> Column(topModifier) {
+                    val colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = if (isAbout || hasArtwork || blurTop) Color.Transparent else canvas,
+                        scrolledContainerColor = if (isAbout || blurTop) Color.Transparent else surface.copy(alpha = cardAlpha),
+                    )
+                    if (isSubpage) {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    title, Modifier.padding(start = 6.dp).semantics { heading() },
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            subtitle = {},
+                            navigationIcon = backIcon,
+                            actions = editorActions,
+                            scrollBehavior = materialScroll,
+                            colors = colors,
+                        )
+                    } else {
+                        LargeFlexibleTopAppBar(
+                            title = { Text(title, Modifier.semantics { heading() }) },
+                            navigationIcon = backIcon,
+                            scrollBehavior = materialScroll,
+                            colors = colors,
+                        )
+                    }
+                    topControls()
+                }
+                glassUi -> GlassTopAppBar(
+                    title = title,
+                    modifier = topModifier,
+                    expandable = !isSubpage,
+                    isContentScrolled = isScrolled,
+                    backdrop = backdrop.takeIf { active },
+                    bandBrush = if (isAbout) SolidColor(Color.Transparent) else GlassTopAppBarDefaults.bandBrush(MiuixTheme.colorScheme.surface),
+                    progressiveBlur = blurTop && active,
+                    scrollBehavior = miuixScroll,
+                    navigationIcon = backIcon,
+                    actions = editorActions,
+                    buttonShadow = Os4ControlShadow,
+                    centerObstructionStart = centerObstruction,
+                    bottomContent = topControls,
                 )
-            } else if (destination == MeowraPage.Gallery && gallery.albums.none { it.id == contextAlbumId }) {
-                GalleryAddButton(
+                else -> MiuixTopAppBar(
+                    title = title, modifier = topModifier, scrollBehavior = miuixScroll,
+                    expandable = !isSubpage,
+                    color = if (isAbout || hasArtwork || blurTop) Color.Transparent else canvas,
+                    navigationIcon = backIcon,
+                    actions = editorActions,
+                    centerObstructionStart = centerObstruction,
+                    bottomContent = topControls,
+                )
+            }
+            if (destination == MeowraPage.Configurations ||
+                destination == MeowraPage.Gallery && gallery.albums.none { it.id == contextAlbumId }
+            ) {
+                val albums = destination == MeowraPage.Gallery
+                PageAddButton(
+                    label = stringResource(if (albums) R.string.gallery_create else R.string.config_create),
                     onClick = {
-                        if (stack.lastOrNull() == MainRoute) {
+                        if (albums) createAlbum() else {
                             focusManager.clearFocus()
-                            openAlbumEditor(null, null)
+                            editingConfigurationId = null
+                            navigate(MeowraPage.ConfigurationEditor)
                         }
                     },
+                    journal = journal,
                     backdrop = backdrop,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(
                         end = pageGutter,
@@ -1618,7 +1551,7 @@ internal fun MeowraScreen(
             }
         }
 
-        if (editCustomColor && active) {
+        if (!fullPostcardTheme && editCustomColor && active) {
             CustomColorDialog(
                 color = palette.customColor,
                 onDismiss = { editCustomColor = false },
@@ -1660,11 +1593,9 @@ internal fun MeowraScreen(
                 else PagerDefaults.pageNestedScrollConnection(pager, Orientation.Horizontal),
                 flingBehavior = pagerFling,
             ) { index ->
-                pageContent(
-                    MeowraMainPages[index],
-                    pager.currentPage == index || pager.targetPage == index || pager.settledPage == index,
-                    null,
-                )
+                val destination = MeowraMainPages[index]
+                val active = pager.currentPage == index || pager.targetPage == index || pager.settledPage == index
+                pageContent(destination, active, null)
             }
             val navigationBar: @Composable (Modifier) -> Unit = { modifier ->
                 MeowraBottomBar(
@@ -1822,7 +1753,7 @@ internal fun MeowraScreen(
                 showAlbumAccess(route, album, close) { album ->
                     GalleryAlbumScreen(
                         gallery, album, close, floatingBarBottom,
-                        tileSize = photoSize,
+                        tileSize = photoSize, blurTop = blurTop,
                         showBackground = hasArtwork, artworkBackdrop = artworkBackdrop,
                         active = stack.lastOrNull() == route,
                         duplicateSearch = route.duplicateSearch,
@@ -1910,6 +1841,7 @@ internal fun MeowraScreen(
                             }
                         },
                         showBackground = showContentArtwork,
+                        blurTop = blurTop && landscape,
                         backdrop = artworkBackdrop.takeIf { showContentArtwork },
                         active = stack.lastOrNull() == route,
                         editedImageId = editedImageToShow,
@@ -2057,13 +1989,13 @@ internal fun MeowraScreen(
             if (album.isPrivate && privateAlbumSession.isAuthenticated(album.id, timeoutMillis)) add(album.id)
         }
     }
-    LaunchedEffect(requestedTab, gallery.loaded) {
+    LaunchedEffect(requestedTab, gallery.loaded, coverSize) {
         if (requestedTab == MeowraPage.Gallery.ordinal && stack.lastOrNull() == MainRoute) {
             val query = albumQuery.trim()
             gallery.albums.asSequence().filter { query.isEmpty() || it.name.contains(query, ignoreCase = true) }
                 .drop(albumGridState.firstVisibleItemIndex).take(12).forEach { album ->
                     val locked = album.isPrivate && album.id !in unlockedPrivateAlbumIds
-                    album.cover?.let { preloadGalleryPhoto(it, locked || (gallerySettings.maskSensitiveContent && album.sensitive)) }
+                    album.cover?.let { preloadGalleryPhoto(it, locked || (gallerySettings.maskSensitiveContent && album.sensitive), coverSize) }
                 }
         }
     }
@@ -2115,11 +2047,7 @@ private fun LockedGalleryAlbum(album: GalleryAlbum, onBack: () -> Unit, onUnlock
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Symbol(MiuixIcons.Symbol.Lock, null, Modifier.size(40.dp), tint = style.secondaryText)
                 val label = stringResource(R.string.gallery_album_unlock)
-                if (style.appearance == Appearance.Material) {
-                    Button(onUnlock, ButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape)) { Text(label) }
-                } else {
-                    MiuixTextButton(label, onUnlock, colors = MiuixButtonDefaults.textButtonColorsPrimary(), cornerRadius = 24.dp)
-                }
+                MeowraButton(label, onUnlock)
             }
         }
     }
@@ -2164,11 +2092,14 @@ private fun AboutBackdrop(modifier: Modifier, phase: State<Float>) {
     })
 }
 
-private fun Modifier.aboutArtwork(phase: State<Float>, dark: Boolean): Modifier =
+private fun Modifier.aboutArtwork(phase: State<Float>, dark: Boolean, journal: HomePostcardColors?): Modifier =
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
         val brush = Brush.linearGradient(
-            colors = if (dark) listOf(Color(0xFF80DEFF), Color(0xFFBDB1FF), Color(0xFFF3B7FF))
-            else listOf(Color(0xFF175488), Color(0xFF4F479F), Color(0xFF883F8E)),
+            colors = when {
+                journal != null -> listOf(journal.accent, journal.ink, journal.secondaryInk)
+                dark -> listOf(Color(0xFF80DEFF), Color(0xFFBDB1FF), Color(0xFFF3B7FF))
+                else -> listOf(Color(0xFF175488), Color(0xFF4F479F), Color(0xFF883F8E))
+            },
             end = Offset(size.width, size.height * 0.65f),
             tileMode = TileMode.Mirror,
         )
@@ -2182,7 +2113,9 @@ private fun Modifier.aboutArtwork(phase: State<Float>, dark: Boolean): Modifier 
     }
 
 @Composable
-private fun AboutContent(version: String, phase: State<Float>, scroll: ScrollState, onOpenReferences: () -> Unit) {
+private fun AboutContent(
+    version: String, phase: State<Float>, scroll: ScrollState, journal: HomePostcardColors?, onOpenReferences: () -> Unit,
+) {
     val style = LocalMeowraStyle.current
     val dark = style.background.luminance() < 0.5f
     val material = style.appearance == Appearance.Material
@@ -2213,7 +2146,7 @@ private fun AboutContent(version: String, phase: State<Float>, scroll: ScrollSta
         )
         Spacer(Modifier.size(10.dp))
         val name = stringResource(R.string.app_name)
-        val nameModifier = Modifier.semantics { heading() }.aboutArtwork(phase, dark)
+        val nameModifier = Modifier.semantics { heading() }.aboutArtwork(phase, dark, journal)
         val nameStyle = style.title.copy(
             fontSize = 46.sp, lineHeight = 54.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.8).sp,
             textAlign = TextAlign.Center,

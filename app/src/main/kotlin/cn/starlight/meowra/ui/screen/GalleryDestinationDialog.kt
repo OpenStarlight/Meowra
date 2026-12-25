@@ -50,6 +50,7 @@ import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.GalleryAlbumCover
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
+import cn.starlight.meowra.ui.widget.postcardBorder
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassCardDefaults
@@ -139,7 +140,7 @@ internal fun GalleryDestinationDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(Modifier.size(54.dp).background(style.primary.copy(alpha = 0.12f), CircleShape),
+                    Box(Modifier.size(54.dp).postcardBorder().background(style.primary.copy(alpha = 0.12f), CircleShape),
                         contentAlignment = Alignment.Center) {
                         Icon(painterResource(R.drawable.ic_nav_gallery), null, Modifier.size(24.dp), tint = style.primary)
                     }
@@ -159,7 +160,7 @@ internal fun GalleryDestinationDialog(
                         val count = pluralStringResource(R.plurals.gallery_image_count, album.images.size, album.images.size)
                         val onClick: () -> Unit = { if (enabled) onSelectionChange(album.id) }
                         val image: @Composable () -> Unit = {
-                            val thumbnail = Modifier.size(46.dp).clip(RoundedCornerShape(9.dp)).then(
+                            val thumbnail = Modifier.size(46.dp).postcardBorder(RoundedCornerShape(9.dp)).clip(RoundedCornerShape(9.dp)).then(
                                 if (album.cover == null) Modifier.background(style.primary.copy(alpha = 0.1f)) else Modifier,
                             )
                             GalleryAlbumCover(album, thumbnail, 20.dp, style.primary) {
@@ -172,10 +173,15 @@ internal fun GalleryDestinationDialog(
                             }
                         }
                         val padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        val postcard = style.postcard
                         if (material) {
+                            val shapes = ListItemDefaults.segmentedShapes(index, albums.size)
                             SegmentedListItem(
-                                selected = checked, onClick = onClick,
-                                shapes = ListItemDefaults.segmentedShapes(index, albums.size),
+                                selected = checked, onClick = onClick, shapes = shapes,
+                                modifier = Modifier.postcardBorder(if (checked) shapes.selectedShape else shapes.shape),
+                                colors = if (postcard == null) ListItemDefaults.segmentedColors() else ListItemDefaults.segmentedColors(
+                                    containerColor = postcard.deviceCard, selectedContainerColor = postcard.photoCard,
+                                ),
                                 leadingContent = image, trailingContent = selection,
                                 supportingContent = { Text(count, color = style.secondaryText, style = style.caption) },
                                 contentPadding = padding,
@@ -197,22 +203,21 @@ internal fun GalleryDestinationDialog(
                                     selection()
                                 }
                             }
+                            val fill = if (checked) postcard?.photoCard ?: style.primary.copy(alpha = 0.13f) else postcard?.deviceCard ?: style.surface
                             if (glass) {
                                 GlassCard(
-                                    modifier = Modifier.fillMaxWidth().semantics {
+                                    modifier = Modifier.fillMaxWidth().postcardBorder(14.dp).semantics {
                                         role = Role.RadioButton
                                         this.selected = checked
                                     },
                                     cornerRadius = 14.dp, insideMargin = padding,
-                                    colors = if (checked) GlassCardDefaults.colors(color = style.primary.copy(alpha = 0.13f))
-                                    else GlassCardDefaults.colors(),
+                                    colors = if (checked || postcard != null) GlassCardDefaults.colors(color = fill) else GlassCardDefaults.colors(),
                                     pressFeedbackType = PressFeedbackType.Sink, onClick = onClick,
                                 ) { content() }
                             } else {
                                 val shape = RoundedCornerShape(14.dp)
                                 Box(
-                                    Modifier.fillMaxWidth().clip(shape)
-                                        .background(if (checked) style.primary.copy(alpha = 0.13f) else style.surface)
+                                    Modifier.fillMaxWidth().postcardBorder(shape).clip(shape).background(fill)
                                         .selectable(checked, role = Role.RadioButton, onClick = onClick)
                                         .padding(padding),
                                 ) { content() }

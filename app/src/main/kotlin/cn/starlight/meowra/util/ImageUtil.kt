@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
+import androidx.compose.ui.unit.IntSize
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import cn.starlight.meowra.ui.GalleryImage
@@ -87,32 +88,39 @@ internal fun galleryFitWidthZoom(width: Int, height: Int, aspect: Float): Float 
     return zoom.takeIf { it in 1f..(if (landscape) 2f else 1.5f) } ?: 1f
 }
 
+// 按填满预览框需要的比例解码，超长图限制在目标长边的两倍以内
+private fun IntSize.previewScale(sourceWidth: Int, sourceHeight: Int) = minOf(
+    1f, maxOf(width.toFloat() / sourceWidth, height.toFloat() / sourceHeight),
+    2f * maxOf(width, height) / maxOf(sourceWidth, sourceHeight),
+)
+
+private fun IntSize.centerCrop(sourceWidth: Int, sourceHeight: Int): Rect {
+    val scale = minOf(sourceWidth.toFloat() / width, sourceHeight.toFloat() / height)
+    val w = (width * scale).roundToInt().coerceIn(1, sourceWidth)
+    val h = (height * scale).roundToInt().coerceIn(1, sourceHeight)
+    val left = (sourceWidth - w) / 2
+    val top = (sourceHeight - h) / 2
+    return Rect(left, top, left + w, top + h)
+}
+
 @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
 private fun decodeImageSource(
-    source: ImageDecoder.Source, maxWidth: Int, maxHeight: Int, fitWidth: Boolean = false, tileSize: Int? = null,
+    source: ImageDecoder.Source, maxWidth: Int, maxHeight: Int, fitWidth: Boolean = false, tileSize: IntSize? = null,
 ): Bitmap =
     ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         val size = info.size
         val zoom = if (fitWidth) galleryFitWidthZoom(maxWidth, maxHeight, size.width.toFloat() / size.height) else 1f
-        val scale = minOf(
-            maxWidth.toFloat() / size.width, maxHeight * zoom / size.height,
-            if (tileSize == null) 1f else minOf(1f, tileSize.toFloat() / minOf(size.width, size.height)),
-        )
+        val scale = tileSize?.previewScale(size.width, size.height)
+            ?: minOf(1f, maxWidth.toFloat() / size.width, maxHeight * zoom / size.height)
         val width = (size.width * scale).roundToInt().coerceAtLeast(1)
         val height = (size.height * scale).roundToInt().coerceAtLeast(1)
         if (scale < 1f) decoder.setTargetSize(width, height)
-        if (tileSize != null && width != height) {
-            // 网格只缓存最终会画出来的中心正方形
-            val side = minOf(width, height)
-            val left = (width - side) / 2
-            val top = (height - side) / 2
-            decoder.setCrop(Rect(left, top, left + side, top + side))
-        }
+        if (tileSize != null) decoder.setCrop(tileSize.centerCrop(width, height))
     }
 
 internal fun decodeImageBitmap(
-    image: GalleryImage, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false, tileSize: Int? = null,
+    image: GalleryImage, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false, tileSize: IntSize? = null,
 ): Bitmap? = decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, image.takeIf { it.encrypted }, tileSize)
 
 internal fun decodeImageBitmap(
@@ -123,7 +131,7 @@ internal fun decodeImageBitmap(
 ): Bitmap? = decodeImageBitmap(file, maxSize, fitHeight, fitWidth, null)
 
 private fun decodeImageBitmap(
-    file: File, maxSize: Int, fitHeight: Int?, fitWidth: Boolean, encryptedImage: GalleryImage?, tileSize: Int? = null,
+    file: File, maxSize: Int, fitHeight: Int?, fitWidth: Boolean, encryptedImage: GalleryImage?, tileSize: IntSize? = null,
 ): Bitmap? {
     if (encryptedImage == null && !RootGalleryFiles.contains(file) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         return decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null, tileSize)
@@ -135,7 +143,7 @@ private fun decodeImageBitmap(
         val shared = object : FilterInputStream(input) {
             override fun close() = Unit
         }
-        decodeImageStream(maxSize, fitHeight, fitWidth) { headerOnly ->
+        decodeImageStream(maxSize, fitHeight, fitWidth, tileSize) { headerOnly ->
             try {
                 input.reset()
                 if (!headerOnly) input.mark(0)
@@ -148,7 +156,9 @@ private fun decodeImageBitmap(
     }
 }
 
-private fun decodeImageStream(maxSize: Int, fitHeight: Int?, fitWidth: Boolean, open: (headerOnly: Boolean) -> InputStream?): Bitmap? {
+private fun decodeImageStream(
+    maxSize: Int, fitHeight: Int?, fitWidth: Boolean, tileSize: IntSize? = null, open: (headerOnly: Boolean) -> InputStream?,
+): Bitmap? {
     fun decode(options: BitmapFactory.Options) = open(options.inJustDecodeBounds)?.use { BitmapFactory.decodeStream(it, null, options) }
 
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -160,6 +170,7 @@ private fun decodeImageStream(maxSize: Int, fitHeight: Int?, fitWidth: Boolean, 
         }
     }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
     val swapAxes = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
+    val tile = if (swapAxes && tileSize != null) IntSize(tileSize.height, tileSize.width) else tileSize
     val targetHeight = if (fitHeight != null && fitWidth) {
         val aspect = if (swapAxes) options.outHeight.toFloat() / options.outWidth else options.outWidth.toFloat() / options.outHeight
         (fitHeight * galleryFitWidthZoom(maxSize, fitHeight, aspect)).roundToInt()
@@ -168,10 +179,11 @@ private fun decodeImageStream(maxSize: Int, fitHeight: Int?, fitWidth: Boolean, 
     val sourceFitHeight = if (swapAxes) maxSize else targetHeight
     options.inJustDecodeBounds = false
     options.inSampleSize = 1
-    if (fitHeight == null) {
+    if (fitHeight == null && tile == null) {
         while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > maxSize) options.inSampleSize *= 2
     } else {
-        val ratio = maxOf(options.outWidth.toDouble() / sourceFitWidth, options.outHeight.toDouble() / sourceFitHeight)
+        val ratio = if (tile != null) 1.0 / tile.previewScale(options.outWidth, options.outHeight)
+        else maxOf(options.outWidth.toDouble() / sourceFitWidth, options.outHeight.toDouble() / sourceFitHeight)
         while (options.inSampleSize * 2L <= ratio) options.inSampleSize *= 2
     }
     return decode(options)?.let { bitmap ->
@@ -185,7 +197,10 @@ private fun decodeImageStream(maxSize: Int, fitHeight: Int?, fitWidth: Boolean, 
                 ExifInterface.ORIENTATION_TRANSVERSE -> { setRotate(90f); postScale(1f, -1f) }
                 ExifInterface.ORIENTATION_ROTATE_270 -> setRotate(270f)
             }
-            if (fitHeight != null) {
+            if (tile != null) {
+                val scale = tile.previewScale(bitmap.width, bitmap.height)
+                if (scale < 1f) postScale(scale, scale)
+            } else if (fitHeight != null) {
                 val scale = minOf(sourceFitWidth.toFloat() / bitmap.width, sourceFitHeight.toFloat() / bitmap.height)
                 if (scale < 1f) {
                     val widthScale = (bitmap.width * scale).roundToInt().coerceAtLeast(1).toFloat() / bitmap.width
@@ -194,8 +209,9 @@ private fun decodeImageStream(maxSize: Int, fitHeight: Int?, fitWidth: Boolean, 
                 }
             }
         }
-        if (transform.isIdentity) bitmap else {
-            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true).also {
+        if (transform.isIdentity && tile == null) bitmap else {
+            val crop = tile?.centerCrop(bitmap.width, bitmap.height) ?: Rect(0, 0, bitmap.width, bitmap.height)
+            Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width(), crop.height(), transform, true).also {
                 if (it !== bitmap) bitmap.recycle()
             }
         }

@@ -60,8 +60,8 @@ import cn.starlight.meowra.ui.ThemePalette
 import cn.starlight.meowra.ui.MeowraPage
 import cn.starlight.meowra.util.gallery.PrivateAlbumAuthTimeout
 import cn.starlight.meowra.ui.screen.HomePostcardSession
-import cn.starlight.meowra.ui.screen.HomePostcardTheme
 import cn.starlight.meowra.ui.screen.MeowraScreen
+import cn.starlight.meowra.ui.screen.readHomePostcardTheme
 import cn.starlight.meowra.util.SystemUtil
 import cn.starlight.meowra.util.gallery.PrivateAlbumAuthentication
 import cn.starlight.meowra.util.gallery.PrivateAlbumSession
@@ -146,8 +146,8 @@ class MainActivity : ComponentActivity() {
         SystemUtil.AppLocales.migrate(this)
         var appearance by mutableStateOf(Appearance.entries.firstOrNull { it.name == preferences.getString("appearance", null) } ?: Appearance.Material)
         var themeMode by mutableStateOf(ThemeMode.entries.firstOrNull { it.name == preferences.getString("theme_mode", null) } ?: ThemeMode.System)
-        val savedHomeStyle = preferences.getString("home_postcard_theme", null)
-        var homePostcardTheme by mutableStateOf(HomePostcardTheme.entries.firstOrNull { it.name == savedHomeStyle })
+        var fullPostcardTheme by mutableStateOf(preferences.getBoolean("full_postcard_theme", false))
+        var homePostcardTheme by mutableStateOf(preferences.readHomePostcardTheme())
         var palette by mutableStateOf(preferences.readPalette())
         var bottomBar by mutableStateOf(
             BottomBarSettings(
@@ -224,19 +224,23 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            val displayPalette = palette.copy(backgroundSeed = backgroundSeed)
+            val postcard = remember(homePostcardTheme, dark) {
+                homePostcards.postcard(homePostcardTheme ?: HomePostcardSession.randomTheme, dark)
+            }
+            val displayPalette = remember(palette, backgroundSeed) { palette.copy(backgroundSeed = backgroundSeed) }
             val systemDensity = LocalDensity.current
             val scale = interaction.pageScale / 100f
             CompositionLocalProvider(
                 LocalDensity provides Density(systemDensity.density * scale, systemDensity.fontScale),
                 LocalGallerySettings provides gallerySettings,
             ) {
-                MeowraTheme(appearance, dark, displayPalette) {
+                MeowraTheme(appearance, dark, displayPalette, postcard.colors.takeIf { fullPostcardTheme }) {
                     Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }) {
                         MeowraScreen(
                             page = page,
-                            homePostcard = homePostcards.postcard(homePostcardTheme),
+                            homePostcard = postcard,
                             homePostcardTheme = homePostcardTheme,
+                            fullPostcardTheme = fullPostcardTheme,
                             appearance = appearance,
                             language = language,
                             themeMode = themeMode,
@@ -335,6 +339,10 @@ class MainActivity : ComponentActivity() {
                             onThemeModeChange = {
                                 themeMode = it
                                 preferences.edit { putString("theme_mode", it.name) }
+                            },
+                            onFullPostcardThemeChange = {
+                                fullPostcardTheme = it
+                                preferences.edit { putBoolean("full_postcard_theme", it) }
                             },
                             onHomePostcardThemeChange = {
                                 homePostcardTheme = it

@@ -3,6 +3,7 @@ package cn.starlight.meowra.ui.widget
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.innerShadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -16,6 +17,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.ui.*
+import kotlin.math.cos
+import kotlin.math.sin
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.BackdropEffectScope
 import top.yukonga.miuix.kmp.blur.ProgressiveBlur
@@ -24,16 +27,26 @@ import top.yukonga.miuix.kmp.blur.colorControls
 import top.yukonga.miuix.kmp.blur.drawBackdrop
 import top.yukonga.miuix.kmp.blur.progressiveTextureBlurEffect
 import top.yukonga.miuix.kmp.blur.runtimeShaderEffect
+import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.material.EdgeLightSource
 import top.yukonga.miuix.kmp.material.EdgePeak
 import top.yukonga.miuix.kmp.material.EdgeStroke
+import top.yukonga.miuix.kmp.material.GlassColorBlendMode
+import top.yukonga.miuix.kmp.material.GlassColorLayer
+import top.yukonga.miuix.kmp.material.GlassMaterial
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.edgeStroke
-import kotlin.math.cos
-import kotlin.math.sin
 
 internal val Os4ControlShadow = GlassShadows.Regular.copy(color = Color.Black.copy(alpha = 0.035f), offsetY = 1f, radius = 40f)
 internal val Os4TabShadow = GlassShadows.Float.copy(color = Color.Black.copy(alpha = 0.035f), radius = 16f)
+
+internal fun GlassMaterial.withPostcardTint(color: Color?, alpha: Float = 0.72f) =
+    if (color == null) this else copy(third = GlassColorLayer(color.copy(alpha = alpha), GlassColorBlendMode.SrcOver))
+
+@Composable
+internal fun meowraPopupVisuals() = GlassPopupDefaults.visuals(
+    shadow = Os4ControlShadow, material = GlassPopupDefaults.material().withPostcardTint(LocalMeowraStyle.current.postcard?.photoCard),
+)
 
 internal class LayeredBackdrop(private val underneath: Backdrop, private val above: Backdrop) : Backdrop {
     override val isCoordinatesDependent = true

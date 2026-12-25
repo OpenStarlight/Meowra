@@ -2,7 +2,6 @@ package cn.starlight.meowra.ui.widget
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.os.Build
 import android.util.LruCache
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animate
@@ -52,6 +51,10 @@ import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.util.decodeImageBitmap
 import cn.starlight.meowra.util.gallery.GalleryThumbnailCache
 import cn.starlight.meowra.util.gallery.RootGalleryFiles
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.lang.ref.WeakReference
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,18 +73,15 @@ import top.yukonga.miuix.kmp.icon.symbol.Lock
 import top.yukonga.miuix.kmp.icon.symbol.Pin
 import top.yukonga.miuix.kmp.icon.symbol.Prohibit
 import top.yukonga.miuix.kmp.symbol.Symbol
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.lang.ref.WeakReference
-import kotlin.math.roundToInt
 
 internal val LocalUnlockedPrivateAlbumIds = compositionLocalOf<Set<String>> { emptySet() }
 
 private data class GalleryBitmapKey(
     val file: File, val encrypted: Boolean, val width: Int, val height: Int? = null,
-    val fitWidth: Boolean = false, val tileSize: Int? = null,
+    val fitWidth: Boolean = false, val tileSize: IntSize? = null,
 ) {
-    val onDisk get() = height == null && width == previewSize && !encrypted && GalleryThumbnailCache.contains(file, tileSize)
+    val diskEligible get() = height == null && width > 96 && !encrypted
+    val onDisk get() = diskEligible && GalleryThumbnailCache.contains(file, tileSize)
 }
 
 private class GalleryDecodeQueue(var available: Int, val reserveVisible: Boolean = false) {
@@ -184,7 +184,7 @@ private class GalleryBitmapCache(capacity: Int) : LruCache<GalleryBitmapKey, Bit
             return request.lock.withLock {
                 get(key) ?: withContext(Dispatchers.IO) {
                     val memory = packed ?: if (key.height == null) galleryPackedPreviews.get(key) else null
-                    var target = if (memory == null && key.height == null && key.width == previewSize && !key.encrypted) {
+                    var target = if (memory == null && key.diskEligible) {
                         GalleryThumbnailCache.target(key.file, key.tileSize)
                     } else null
                     val bytes = memory ?: target?.let(GalleryThumbnailCache::read)
@@ -196,7 +196,7 @@ private class GalleryBitmapCache(capacity: Int) : LruCache<GalleryBitmapKey, Bit
                     if (bytes != null) {
                         if (restored == null) {
                             galleryPackedPreviews.remove(key)
-                            if (target == null) target = GalleryThumbnailCache.target(key.file, key.tileSize)
+                            if (target == null && key.diskEligible) target = GalleryThumbnailCache.target(key.file, key.tileSize)
                         } else if (memory == null) galleryPackedPreviews.put(key, bytes)
                     }
                     val photo = restored ?: runCatching {
@@ -235,12 +235,12 @@ private val galleryViewerCache = GalleryBitmapCache(galleryCacheBytes.coerceIn(4
 
 private const val previewSize = 384
 
-private fun GalleryImage.previewKey(masked: Boolean, tileSize: Int?) = GalleryBitmapKey(
-    file.absoluteFile, encrypted, if (masked) 12 else previewSize,
-    tileSize = tileSize?.takeIf { !masked && !encrypted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !RootGalleryFiles.contains(file) },
+private fun GalleryImage.previewKey(masked: Boolean, tileSize: IntSize?) = GalleryBitmapKey(
+    file.absoluteFile, encrypted, if (masked) 12 else tileSize?.height ?: previewSize,
+    tileSize = tileSize.takeUnless { masked },
 )
 
-internal fun CoroutineScope.preloadGalleryPhoto(image: GalleryImage, masked: Boolean, tileSize: Int? = null): Job? {
+internal fun CoroutineScope.preloadGalleryPhoto(image: GalleryImage, masked: Boolean, tileSize: IntSize? = null): Job? {
     val key = image.previewKey(masked, tileSize)
     if (galleryPreviewCache.get(key) != null) return null
     if (gallerySmallPreviews.get(key) != null && galleryPackedPreviews.get(key) == null && !key.onDisk) return null
@@ -252,14 +252,14 @@ internal fun <T> GalleryPhotoPrefetch(
     grid: LazyGridState,
     entries: List<T>,
     offset: Int = 0,
-    tileSize: Int? = null,
+    tileSize: IntSize? = null,
     photo: (T) -> GalleryImage?,
     masked: (T) -> Boolean,
 ) {
     LaunchedEffect(grid, entries, offset, tileSize, photo, masked) {
         val firstPhoto = entries.firstNotNullOfOrNull(photo) ?: return@LaunchedEffect
-        val side = firstPhoto.previewKey(false, tileSize).tileSize ?: previewSize
-        val limit = galleryPreviewCache.maxSize() / 2 / (side * side * 4)
+        val pixels = if (tileSize == null) previewSize * previewSize else tileSize.width * tileSize.height
+        val limit = galleryPreviewCache.maxSize() / 2 / (pixels * 4)
         val pending = mutableMapOf<Int, Job?>()
         var warming: Job? = null
         snapshotFlow {
@@ -291,7 +291,7 @@ internal fun <T> GalleryPhotoPrefetch(
                 pending[index] = preloadGalleryPhoto(photo(entry) ?: continue, masked(entry), tileSize)
             }
             // 停稳后再向前准备压缩缩略图，不占用刚看过的位图缓存
-            if (!scrolling && tileSize != null && !firstPhoto.encrypted && count > 0 && remaining > near) {
+            if (!scrolling && tileSize != null && tileSize.width == tileSize.height && !firstPhoto.encrypted && count > 0 && remaining > near) {
                 warming = launch {
                     delay(200)
                     val extra = minOf(count * 2, remaining - near, galleryPackedPreviews.maxSize() / (128 * 1024))
@@ -316,6 +316,7 @@ internal fun GalleryAlbumCover(
     lockSize: Dp,
     lockTint: Color,
     grid: LazyGridState? = null,
+    tileSize: IntSize? = null,
     emptyContent: @Composable () -> Unit,
 ) {
     val locked = album.isPrivate && album.id !in LocalUnlockedPrivateAlbumIds.current
@@ -326,7 +327,7 @@ internal fun GalleryAlbumCover(
                 cover, Modifier.matchParentSize(),
                 masked = locked || (LocalGallerySettings.current.maskSensitiveContent && album.sensitive),
                 contentDescription = cover.name.takeUnless { locked },
-                grid = grid, itemId = album.id,
+                grid = grid, itemId = album.id, tileSize = tileSize,
             )
         } else if (!locked) {
             emptyContent()
@@ -353,9 +354,9 @@ internal fun GalleryPhoto(
     contentDescription: String? = image.name,
     grid: LazyGridState? = null,
     itemId: String = image.id,
-    tileSize: Int? = null,
+    tileSize: IntSize? = null,
 ) {
-    val key = remember(image.file, masked, tileSize) { image.previewKey(masked, tileSize) }
+    val key = remember(image.file, image.encrypted, masked, tileSize) { image.previewKey(masked, tileSize) }
     val cached = remember(key) { galleryPreviewCache.get(key) }
     val small = remember(key) { if (cached == null) gallerySmallPreviews.get(key) else null }
     var bitmap by remember(key) { mutableStateOf(cached) }

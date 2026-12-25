@@ -96,7 +96,7 @@
     <string name="gallery_choose_album">选择相册</string>
     <string name="gallery_album_empty">暂无图片</string>
     <string name="gallery_album_save_failed">相册保存失败</string>
-    <string name="gallery_album_cleanup_pending">更改已保存，旧图片文件尚未清理</string>
+    <string name="gallery_album_cleanup_pending">更改已保存。旧图片文件尚未清理</string>
     <string name="gallery_import">导入</string>
     <string name="gallery_import_from_photos">相册</string>
     <string name="gallery_import_from_files">文件</string>
@@ -157,7 +157,7 @@
     <string name="browser_renderer_gone">浏览器无法继续显示此页面！</string>
     <string name="settings">设置</string>
     <string name="browser_settings">浏览器设置</string>
-    <string name="browser_settings_summary">调整浏览器的功能和操作方式</string>
+    <string name="browser_settings_summary">调整浏览器的行为</string>
     <string name="browser_settings_gesture_shortcuts">操作手势</string>
     <string name="browser_settings_gesture_shortcuts_summary">启用一些便捷的手势</string>
     <string name="browser_settings_swap_buttons">交换按钮位置</string>
@@ -178,10 +178,10 @@
     <string name="settings_about">关于</string>
     <string name="settings_about_summary">应用和开发者的信息</string>
     <string name="gallery_settings">图库设置</string>
-    <string name="gallery_settings_summary">管理图库隐私和存储位置</string>
+    <string name="gallery_settings_summary">调整图库的行为</string>
     <string name="extension_settings">拓展</string>
-    <string name="extension_settings_summary">一些新奇有趣但不稳定的功能</string>
-    <string name="hook_settings_summary">为其他应用接入软件提供的实用功能</string>
+    <string name="extension_settings_summary">有趣但不稳定的功能</string>
+    <string name="hook_settings_summary">为其他应用接入实用功能</string>
     <string name="hook_pixiv_summary">在图片详情页的长按菜单里增加保存至图库的选项</string>
     <string name="hook_pixiv_save">保存至图库（Meowra）</string>
     <string name="hook_quark">夸克</string>
@@ -294,6 +294,9 @@
     <string name="theme_tab_background">背景</string>
     <string name="theme_mode">深浅色</string>
     <string name="home_style">主页风格</string>
+    <string name="full_postcard_theme">完整版主题</string>
+    <string name="full_postcard_theme_summary">为所有界面显示风格主题</string>
+    <string name="postcard_weight">权重 %1$d</string>
     <string name="home_style_random">随机</string>
     <string name="home_style_brown">可可棕</string>
     <string name="home_style_yellow">奶油黄</string>
@@ -359,7 +362,6 @@
     <string name="bottom_bar_floating">悬浮底栏</string>
     <string name="bottom_bar_floating_summary">将底栏悬浮在屏幕下方</string>
     <string name="bottom_bar_blur">渐进式背景模糊</string>
-    <string name="top_bar_blur_summary">让顶栏背后的内容从屏幕边缘向内由模糊渐变到清晰</string>
     <string name="bottom_bar_blur_summary">让顶栏和底栏背后的内容从屏幕边缘向内由模糊渐变到清晰</string>
     <string name="bottom_bar_glass">液态玻璃</string>
     <string name="bottom_bar_glass_summary">将底栏变为 iOS 风格的玻璃材质</string>

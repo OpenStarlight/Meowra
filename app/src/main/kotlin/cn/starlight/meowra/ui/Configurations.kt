@@ -20,8 +20,8 @@ internal data class ConfigurationState(
     val items: List<ImageConfiguration> = emptyList(),
     val enabledIds: Set<String> = emptySet(),
 ) {
-    val enabled: List<ImageConfiguration>
-        get() = items.filter { it.id in enabledIds }
+    val enabled = items.filter { it.id in enabledIds }
+    val totalWeight = enabled.sumOf { it.weight.toLong() }
 
     fun setEnabled(id: String, enabled: Boolean): ConfigurationState =
         if (items.none { it.id == id }) this
@@ -31,10 +31,9 @@ internal data class ConfigurationState(
         copy(items = items.filterNot { it.id == id }, enabledIds = enabledIds - id)
 
     fun pickEnabled(): ImageConfiguration? {
-        val candidates = enabled
-        if (candidates.size <= 1) return candidates.firstOrNull()
-        var draw = Random.nextLong(candidates.sumOf { it.weight.toLong() })
-        for (configuration in candidates) {
+        if (enabled.size <= 1) return enabled.firstOrNull()
+        var draw = Random.nextLong(totalWeight)
+        for (configuration in enabled) {
             if (draw < configuration.weight) return configuration
             draw -= configuration.weight
         }

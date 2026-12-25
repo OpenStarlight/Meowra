@@ -1,19 +1,9 @@
 package cn.starlight.meowra.ui.widget
 
-import android.graphics.Bitmap
 import android.os.Build
-import android.os.SystemClock
-import android.widget.Toast
 import androidx.annotation.DrawableRes
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -24,209 +14,102 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SelectableDropdownMenuItem
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Switch as MaterialSwitch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
-import androidx.compose.ui.unit.sp
-import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.graphics.ColorUtils
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.*
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
+import java.util.Locale
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.DropdownArrowEndAction
 import top.yukonga.miuix.kmp.basic.DropdownImpl
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
-import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.TabRow as MiuixTabRow
+import top.yukonga.miuix.kmp.basic.TabRowDefaults
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
-import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
-import top.yukonga.miuix.kmp.basic.TextField as MiuixTextField
-import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.blur.ProgressiveBlur
-import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassTabRow
 import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
-import top.yukonga.miuix.kmp.glass.GlassTextField
-import top.yukonga.miuix.kmp.glass.GlassTopAppBar
-import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.AppSettings
-import top.yukonga.miuix.kmp.icon.symbol.BottomSplitScreen1
-import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
-import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.DisplayBrightness
-import top.yukonga.miuix.kmp.icon.symbol.Document
-import top.yukonga.miuix.kmp.icon.symbol.Info
-import top.yukonga.miuix.kmp.icon.symbol.Next
-import top.yukonga.miuix.kmp.icon.symbol.Theme
-import top.yukonga.miuix.kmp.icon.symbol.ThemeCategories
-import top.yukonga.miuix.kmp.icon.symbol.Translate
-import top.yukonga.miuix.kmp.nav.core.NavDisplay
-import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
-import top.yukonga.miuix.kmp.nav.core.NavKey
-import top.yukonga.miuix.kmp.nav.core.navBackStackOf
-import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
-import top.yukonga.miuix.kmp.nav.runtime.NavChange
-import top.yukonga.miuix.kmp.nav.transition.NavSettlePhase
-import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
-import top.yukonga.miuix.kmp.nav.transition.NavTransitions
-import top.yukonga.miuix.kmp.nav.transition.navGraphicsTransition
 import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowDialog
-import top.yukonga.miuix.kmp.window.WindowListPopup
-import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
-import top.yukonga.miuix.kmp.utils.pagerGestureOverride
-import top.yukonga.miuix.kmp.utils.springAnimateToPage
-import java.util.Locale
-import java.util.UUID
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.roundToInt
-import kotlin.math.sin
+import top.yukonga.miuix.kmp.window.WindowListPopup
 
 @Composable
 internal fun ThemeTabBar(
     labels: List<String>,
     selected: Int,
+    disabledIndex: Int?,
     backdrop: Backdrop?,
     scrolled: Boolean,
-    hasArtwork: Boolean,
+    transparentContainer: Boolean,
     pageGutter: Dp,
     onSelect: (Int) -> Unit,
 ) {
@@ -235,54 +118,94 @@ internal fun ThemeTabBar(
         style.appearance == Appearance.Material -> PrimaryScrollableTabRow(
             selectedTabIndex = selected,
             modifier = Modifier.fillMaxWidth(),
-            containerColor = if (hasArtwork) Color.Transparent else style.background,
+            containerColor = if (transparentContainer) Color.Transparent else style.background,
             edgePadding = pageGutter,
         ) {
             labels.forEachIndexed { index, label ->
-                Tab(selected = index == selected, onClick = { onSelect(index) }, text = { Text(label, maxLines = 1) })
+                Tab(
+                    selected = index == selected, enabled = index != disabledIndex, onClick = { onSelect(index) },
+                    text = {
+                        Text(label, maxLines = 1, color = if (index == disabledIndex) style.text.copy(alpha = 0.38f) else Color.Unspecified)
+                    },
+                )
             }
         }
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+        else -> {
+            val glass = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             val scroll = rememberScrollState()
             val density = LocalDensity.current
             val measurer = rememberTextMeasurer()
             val textStyle = MiuixTheme.textStyles.subtitle
             val tabWidth = with(density) {
-                val widest = labels.maxOf { measurer.measure(it, style = textStyle, maxLines = 1).size.width }
-                maxOf(GlassTabRowDefaults.MinTabWidth, widest.toDp() + GlassTabRowDefaults.TabPaddingHorizontal * 2)
+                val widest = remember(measurer, labels, textStyle) {
+                    labels.maxOf { measurer.measure(it, style = textStyle, maxLines = 1).size.width }
+                }
+                if (glass) maxOf(GlassTabRowDefaults.MinTabWidth, widest.toDp() + GlassTabRowDefaults.TabPaddingHorizontal * 2)
+                else maxOf(TabRowDefaults.TabRowMinWidth, widest.toDp() + 24.dp)
             }
-            val gap = GlassTabRowDefaults.TabGap
+            val gap = if (glass) GlassTabRowDefaults.TabGap else 9.dp
+            val inset = if (glass) pageGutter else 0.dp
             val viewport = scroll.viewportSize
-            LaunchedEffect(selected, tabWidth, viewport) {
+            LaunchedEffect(selected, tabWidth, viewport, inset) {
                 if (viewport > 0) {
-                    val center = with(density) { (pageGutter + (tabWidth + gap) * selected + tabWidth / 2).roundToPx() }
+                    val center = with(density) { (inset + (tabWidth + gap) * selected + tabWidth / 2).roundToPx() }
                     scroll.animateScrollTo((center - viewport / 2).coerceIn(0, scroll.maxValue), PagerNavigationSpringSpec)
                 }
             }
-            GlassTabRow(
-                tabs = labels,
-                selectedIndex = selected,
-                onSelect = onSelect,
-                backdrop = backdrop,
-                modifier = Modifier.fillMaxWidth()
-                    .horizontalScroll(scroll)
-                    .width(tabWidth * labels.size + gap * (labels.size - 1) + pageGutter * 2)
-                    .padding(horizontal = pageGutter, vertical = 4.dp),
-                surfaceAlpha = if (scrolled) 1f else 0f,
-                shadow = Os4TabShadow,
-            )
+            Box(
+                Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = inset, vertical = if (glass) 4.dp else 0.dp)
+                    .width(tabWidth * labels.size + gap * (labels.size - 1)),
+            ) {
+                // Miuix 没有逐项禁用参数，保留原生外观，单独提供操作和无障碍状态
+                val tabs = if (disabledIndex == null) labels else labels.mapIndexed { i, label -> if (i == disabledIndex) "" else label }
+                val modifier = if (disabledIndex == null) Modifier else Modifier.clearAndSetSemantics {}.focusProperties { canFocus = false }
+                if (glass) {
+                    GlassTabRow(
+                        tabs = tabs, selectedIndex = selected, onSelect = onSelect, backdrop = backdrop,
+                        modifier = modifier, surfaceAlpha = if (scrolled) 1f else 0f, shadow = Os4TabShadow,
+                        colors = style.postcard?.let {
+                            GlassTabRowDefaults.primaryColors(it.action).copy(selectedContentColor = it.onAction)
+                        } ?: GlassTabRowDefaults.primaryColors(),
+                    )
+                } else {
+                    MiuixTabRow(
+                        tabs, selected, onSelect, modifier, itemSpacing = gap,
+                        colors = style.postcard?.let {
+                            TabRowDefaults.tabRowColors(selectedBackgroundColor = it.action, selectedContentColor = it.onAction)
+                        } ?: TabRowDefaults.tabRowColors(),
+                    )
+                }
+                if (disabledIndex != null) {
+                    Row(Modifier.matchParentSize().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        labels.forEachIndexed { index, label ->
+                            Box(
+                                Modifier.weight(1f).fillMaxHeight()
+                                    .clip(if (glass) CircleShape else RoundedCornerShape(TabRowDefaults.TabRowCornerRadius))
+                                    .selectable(selected = index == selected, enabled = index != disabledIndex, role = Role.Tab) {
+                                        onSelect(index)
+                                    }.semantics { if (index != disabledIndex) contentDescription = label },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (index == disabledIndex) {
+                                    MiuixText(label, color = style.text.copy(alpha = 0.38f), style = MiuixTheme.textStyles.body2, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        else -> MiuixTabRow(tabs = labels, selectedTabIndex = selected, onTabSelected = onSelect)
     }
 }
 
 @Composable
 internal fun SettingGroup(content: @Composable ColumnScope.() -> Unit) {
-    if (LocalMeowraStyle.current.appearance == Appearance.Material) {
+    val style = LocalMeowraStyle.current
+    if (style.appearance == Appearance.Material) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
     } else {
         MiuixCard(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().postcardBorder(18.dp),
             cornerRadius = 18.dp,
             insideMargin = PaddingValues(0.dp),
             colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = LocalBackgroundCardAlpha.current)),
@@ -337,7 +260,8 @@ internal fun SettingRow(
         val colors = ListItemDefaults.segmentedColors(containerColor = surface, disabledContainerColor = surface)
         val supporting: @Composable (() -> Unit)? = summary?.let { value -> { Text(value) } }
         val headline: @Composable () -> Unit = { Text(title) }
-        val row = modifier.fillMaxWidth().heightIn(min = if (leading == null) 56.dp else 72.dp)
+        val row = modifier.postcardBorder(shapes.shape)
+            .fillMaxWidth().heightIn(min = if (leading == null) 56.dp else 72.dp)
         when {
             checked != null && onCheckedChange != null -> {
                 val interactionSource = remember { MutableInteractionSource() }
@@ -359,23 +283,7 @@ internal fun SettingRow(
                     colors = colors,
                     interactionSource = interactionSource,
                     trailingContent = {
-                        MaterialSwitch(
-                            checked = checked, onCheckedChange = null, enabled = enabled,
-                            interactionSource = interactionSource,
-                            thumbContent = if (enabled || checked) {
-                                {
-                                    Icon(
-                                        painterResource(if (checked) R.drawable.ic_material_check else R.drawable.ic_material_close),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(SwitchDefaults.IconSize),
-                                    )
-                                }
-                            } else null,
-                            colors = SwitchDefaults.colors(
-                                checkedIconColor = scheme.primary,
-                                uncheckedIconColor = scheme.surfaceContainerHighest,
-                            ),
-                        )
+                        MeowraSwitch(checked, null, enabled = enabled, interactionSource = interactionSource)
                     },
                     content = headline,
                 )
@@ -403,7 +311,7 @@ internal fun SettingRow(
             role = if (checked != null) Role.Switch else if (onClick != null) Role.Button else null,
             endActions = {
                 if (checked != null && onCheckedChange != null) {
-                    MiuixSwitch(checked, onCheckedChange, enabled = enabled)
+                    MeowraSwitch(checked, onCheckedChange, enabled = enabled)
                 } else trailing?.invoke()
             },
         )
@@ -420,13 +328,14 @@ internal fun SettingIcon(icon: VariableSymbol? = null, enabled: Boolean, @Drawab
     if (style.appearance == Appearance.Material) {
         val scheme = MaterialTheme.colorScheme
         Box(
-            Modifier.size(36.dp).background(scheme.tertiaryContainer.copy(alpha = if (enabled) 1f else 0.5f), RoundedCornerShape(12.dp)),
+            Modifier.size(36.dp).postcardBorder(RoundedCornerShape(12.dp))
+                .background(scheme.tertiaryContainer.copy(alpha = if (enabled) 1f else 0.5f), RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center,
         ) {
             content(Modifier.size(20.dp), scheme.onTertiaryContainer.copy(alpha = if (enabled) 1f else 0.65f))
         }
     } else {
-        content(Modifier.padding(end = 8.dp).size(22.dp), style.text.copy(alpha = if (enabled) 1f else 0.45f))
+        content(Modifier.padding(end = 8.dp).size(22.dp), (style.postcard?.accent ?: style.text).copy(alpha = if (enabled) 1f else 0.45f))
     }
 }
 
@@ -504,7 +413,7 @@ internal fun SettingCombo(
                 ) {
                     DropdownMenuPopup(expanded && enabled, { expanded = false }) {
                         DropdownMenuGroup(
-                            shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                            shapes = MenuDefaults.groupShape(index = 0, count = 1), border = style.postcard?.border,
                             modifier = Modifier.heightIn(max = 336.dp).verticalScroll(rememberScrollState()),
                         ) {
                             options.forEachIndexed { optionIndex, label ->
@@ -531,11 +440,11 @@ internal fun SettingCombo(
         }
         style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
             val colors = MiuixTheme.colorScheme
-            MiuixTheme(colors = colors.copy(onSurfaceVariantActions = colors.onSurfaceVariantSummary)) {
+            MiuixTheme(colors = colors.copy(onSurfaceVariantActions = style.postcard?.accent ?: colors.onSurfaceVariantSummary)) {
                 GlassDropdownPreference(
                     onSelectedIndexChange = select, items = options, selectedIndex = selected,
                     title = stringResource(title), backdrop = glassBackdrop, enabled = enabled, summary = summary,
-                    startAction = startAction, visuals = GlassPopupDefaults.visuals(shadow = Os4ControlShadow),
+                    startAction = startAction, visuals = meowraPopupVisuals(),
                 )
             }
         }
@@ -550,7 +459,7 @@ internal fun SettingCombo(
                 onClick = { expanded = !expanded },
                 endActions = {
                     val colors = MiuixTheme.colorScheme
-                    val tint = if (enabled) colors.onSurfaceVariantSummary else colors.disabledOnSecondaryVariant
+                    val tint = if (enabled) style.postcard?.accent ?: colors.onSurfaceVariantSummary else colors.disabledOnSecondaryVariant
                     MiuixText(
                         selectedValue, Modifier.padding(end = 8.dp).weight(1f, fill = false).widthIn(max = 124.dp),
                         color = tint, style = style.caption, textAlign = TextAlign.End, maxLines = 2,
@@ -563,7 +472,7 @@ internal fun SettingCombo(
                 show = expanded && enabled, onDismissRequest = { expanded = false },
                 alignment = PopupPositionProvider.Align.End, enableWindowDim = true, maxHeight = 336.dp,
             ) {
-                ListPopupColumn {
+                MeowraListPopupColumn {
                     options.forEachIndexed { optionIndex, label ->
                         DropdownImpl(label, options.size, optionIndex == selected, optionIndex, onSelectedIndexChange = select)
                     }
@@ -606,27 +515,7 @@ internal fun CustomColorDialog(color: Int, onDismiss: () -> Unit, onApply: (Int)
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val label = stringResource(format.label)
-                if (material) {
-                    OutlinedTextField(
-                        state = input,
-                        modifier = Modifier.weight(1f),
-                        label = { Text(label) },
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        isError = argb == null,
-                    )
-                } else if (style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    GlassTextField(
-                        input, Modifier.weight(1f), colors = os4TextFieldColors(), label = label,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                    )
-                } else {
-                    MiuixTextField(
-                        state = input,
-                        modifier = Modifier.weight(1f),
-                        label = label,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                    )
-                }
+                MeowraTextField(input, label, Modifier.weight(1f), isError = argb == null)
                 Box(
                     Modifier.size(38.dp).background(argb?.let { Color(it) } ?: style.surface, CircleShape)
                         .border(1.dp, style.outline, CircleShape),

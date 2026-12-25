@@ -2,8 +2,8 @@ package cn.starlight.meowra.ui
 
 import android.content.SharedPreferences
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.TextStyle
@@ -138,6 +139,24 @@ internal enum class AppLanguage(val label: Int, val tag: String) {
     Chinese(R.string.language_chinese, "zh-Hans"),
 }
 
+internal data class HomePostcardColors(
+    val dark: Boolean,
+    val paper: Color,
+    val ink: Color,
+    val accent: Color,
+    val onAccent: Color,
+    val action: Color,
+    val photoCard: Color,
+    val launchCard: Color,
+    val deviceCard: Color,
+) {
+    val secondaryInk = lerp(ink, accent, 0.5f)
+    val onAction = if (dark) onAccent else ink
+    val outline = ink.copy(alpha = if (dark) 0.21f else 0.16f)
+    val border = BorderStroke(1.dp, outline)
+    val inactiveTrack = lerp(deviceCard, ink, 0.28f)
+}
+
 internal data class MeowraStyle(
     val appearance: Appearance,
     val background: Color,
@@ -154,6 +173,7 @@ internal data class MeowraStyle(
     val title: TextStyle,
     val body: TextStyle,
     val caption: TextStyle,
+    val postcard: HomePostcardColors?,
 )
 
 internal val LocalMeowraStyle = staticCompositionLocalOf<MeowraStyle> { error("MeowraTheme required") }
@@ -163,9 +183,10 @@ internal fun MeowraTheme(
     appearance: Appearance,
     dark: Boolean,
     palette: PaletteSettings,
+    postcard: HomePostcardColors? = null,
     content: @Composable () -> Unit,
 ) {
-    val seed = when (palette.source) {
+    val seed = postcard?.accent ?: when (palette.source) {
         ThemePalette.Custom -> Color(palette.customColor)
         ThemePalette.Background -> palette.backgroundSeed?.let { Color(it) }
         ThemePalette.Wallpaper -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -175,11 +196,13 @@ internal fun MeowraTheme(
         }
         else -> palette.source.seed
     }
-    val spec = palette.effectiveSpec
+    val style = if (postcard == null) palette.style else PaletteStyle.TonalSpot
+    val spec = if (postcard == null) palette.effectiveSpec else PaletteSpec.Spec2021
     val pureBlack = dark && palette.amoled
+    val paper = if (pureBlack) Color.Black else postcard?.paper ?: Color.Unspecified
     if (appearance == Appearance.Material) {
         val materialSeed = seed ?: checkNotNull(ThemePalette.Blue.seed)
-        val materialStyle = if (seed == null) PaletteStyle.TonalSpot else palette.style
+        val materialStyle = if (seed == null) PaletteStyle.TonalSpot else style
         val version = if (seed == null) PaletteSpec.Spec2021.material else spec.material
         val colorScheme = remember(seed, materialSeed, dark, materialStyle, version) {
             val hct = Hct.fromInt(materialSeed.toArgb())
@@ -253,10 +276,27 @@ internal fun MeowraTheme(
                     ),
                 )
             },
-            colorScheme = if (pureBlack) {
-                colorScheme.copy(background = Color.Black, surface = Color.Black, surfaceDim = Color.Black)
-            } else {
-                colorScheme
+            colorScheme = remember(colorScheme, pureBlack, postcard) {
+                when {
+                    postcard != null -> colorScheme.copy(
+                        background = paper, onBackground = postcard.ink,
+                        surface = paper, surfaceDim = paper, onSurface = postcard.ink,
+                        surfaceVariant = postcard.deviceCard, onSurfaceVariant = postcard.secondaryInk,
+                        surfaceBright = postcard.deviceCard, surfaceTint = postcard.accent,
+                        outline = lerp(postcard.paper, postcard.ink, 0.55f), outlineVariant = postcard.outline,
+                        surfaceContainerLowest = paper, surfaceContainerLow = postcard.deviceCard,
+                        surfaceContainer = postcard.photoCard, surfaceContainerHigh = postcard.photoCard,
+                        surfaceContainerHighest = lerp(postcard.photoCard, postcard.accent, 0.10f),
+                        primary = postcard.accent, onPrimary = postcard.onAccent,
+                        secondary = postcard.secondaryInk, onSecondary = postcard.onAccent,
+                        tertiary = postcard.accent, onTertiary = postcard.onAccent,
+                        primaryContainer = postcard.action, onPrimaryContainer = postcard.onAction,
+                        secondaryContainer = postcard.photoCard, onSecondaryContainer = postcard.ink,
+                        tertiaryContainer = postcard.launchCard, onTertiaryContainer = postcard.ink,
+                    )
+                    pureBlack -> colorScheme.copy(background = Color.Black, surface = Color.Black, surfaceDim = Color.Black)
+                    else -> colorScheme
+                }
             },
         ) {
             val colors = MaterialTheme.colorScheme
@@ -267,13 +307,13 @@ internal fun MeowraTheme(
                     colors.primary, colors.secondaryContainer, colors.tertiaryContainer,
                     colors.primaryContainer, colors.onPrimaryContainer,
                     colors.outlineVariant,
-                    MaterialTheme.shapes.extraLarge, type.headlineLarge, type.bodyLarge, type.bodyMedium,
+                    MaterialTheme.shapes.extraLarge, type.headlineLarge, type.bodyLarge, type.bodyMedium, postcard,
                 ),
                 content = content,
             )
         }
     } else {
-        val controller = remember(dark, seed, palette.style, spec) {
+        val controller = remember(dark, seed, style, spec) {
             ThemeController(
                 colorSchemeMode = when {
                     seed != null && dark -> ColorSchemeMode.MonetDark
@@ -282,13 +322,42 @@ internal fun MeowraTheme(
                     else -> ColorSchemeMode.Light
                 },
                 keyColor = seed,
-                paletteStyle = palette.style.miuix,
+                paletteStyle = style.miuix,
                 colorSpec = if (spec == PaletteSpec.Spec2025) MiuixColorSpec.Spec2025 else MiuixColorSpec.Spec2021,
             )
         }
         val scheme = controller.currentColors()
-        MiuixTheme(colors = remember(scheme, pureBlack) {
+        MiuixTheme(colors = remember(scheme, pureBlack, postcard) {
             when {
+                postcard != null -> scheme.copy(
+                    background = paper, onBackground = postcard.ink,
+                    surface = paper, onSurface = postcard.ink, surfaceVariant = postcard.deviceCard,
+                    onBackgroundVariant = postcard.secondaryInk, onSurfaceContainerVariant = postcard.secondaryInk,
+                    outline = postcard.outline, dividerLine = postcard.outline,
+                    onSurfaceSecondary = postcard.secondaryInk, onSurfaceVariantSummary = postcard.secondaryInk,
+                    onSurfaceVariantActions = postcard.accent,
+                    surfaceContainer = postcard.photoCard, onSurfaceContainer = postcard.ink,
+                    surfaceContainerHigh = postcard.photoCard, onSurfaceContainerHigh = postcard.ink,
+                    surfaceContainerHighest = lerp(postcard.photoCard, postcard.accent, 0.10f), onSurfaceContainerHighest = postcard.ink,
+                    primary = postcard.accent, onPrimary = postcard.onAccent,
+                    primaryVariant = postcard.accent, onPrimaryVariant = postcard.action,
+                    primaryContainer = postcard.action, onPrimaryContainer = postcard.onAction,
+                    secondary = postcard.inactiveTrack, onSecondary = Color.White,
+                    secondaryVariant = postcard.deviceCard, onSecondaryVariant = postcard.ink,
+                    secondaryContainerVariant = postcard.deviceCard, onSecondaryContainerVariant = postcard.secondaryInk,
+                    tertiaryContainerVariant = postcard.launchCard,
+                    disabledOnSurface = postcard.ink.copy(alpha = 0.38f),
+                    disabledPrimary = postcard.accent.copy(alpha = 0.28f), disabledOnPrimary = postcard.paper,
+                    disabledPrimaryButton = postcard.action.copy(alpha = 0.48f),
+                    disabledOnPrimaryButton = postcard.onAction.copy(alpha = 0.45f),
+                    disabledPrimarySlider = postcard.accent.copy(alpha = 0.32f),
+                    disabledSecondary = postcard.ink.copy(alpha = 0.10f), disabledOnSecondary = postcard.paper,
+                    disabledSecondaryVariant = postcard.deviceCard, disabledOnSecondaryVariant = postcard.ink.copy(alpha = 0.38f),
+                    sliderBackground = postcard.ink.copy(alpha = 0.10f),
+                    sliderKeyPoint = postcard.secondaryInk.copy(alpha = 0.42f), sliderKeyPointForeground = postcard.onAccent,
+                    secondaryContainer = postcard.photoCard, onSecondaryContainer = postcard.ink,
+                    tertiaryContainer = postcard.launchCard, onTertiaryContainer = postcard.ink,
+                )
                 pureBlack -> scheme.copy(background = Color.Black)
                 !dark && seed == null -> scheme.copy(background = scheme.surface, surface = Color.White)
                 else -> scheme
@@ -298,12 +367,12 @@ internal fun MeowraTheme(
             val type = MiuixTheme.textStyles
             CompositionLocalProvider(
                 LocalMeowraStyle provides MeowraStyle(
-                    appearance, colors.background, colors.surface, colors.onSurface, colors.onSurfaceSecondary,
+                    appearance, colors.background, postcard?.photoCard ?: colors.surface, colors.onSurface, colors.onSurfaceSecondary,
                     colors.primary, colors.secondaryContainer, colors.tertiaryContainer,
                     if (seed != null) colors.primaryContainer else colors.tertiaryContainer,
                     if (seed != null) colors.onPrimaryContainer else colors.onSurface,
                     colors.dividerLine,
-                    RoundedCornerShape(24.dp), type.headline1, type.body1, type.body2,
+                    RoundedCornerShape(24.dp), type.headline1, type.body1, type.body2, postcard,
                 ),
                 content = content,
             )

@@ -41,6 +41,8 @@ import cn.starlight.meowra.ui.albumName
 import cn.starlight.meowra.ui.readPalette
 import cn.starlight.meowra.ui.screen.GalleryDestinationDialog
 import cn.starlight.meowra.ui.screen.GalleryDuplicateDialog
+import cn.starlight.meowra.ui.screen.HomePostcardSession
+import cn.starlight.meowra.ui.screen.readHomePostcardTheme
 import cn.starlight.meowra.ui.widget.BrowserDownloadProgressDialog
 import cn.starlight.meowra.ui.widget.EditorNameField
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
@@ -80,6 +82,9 @@ class PixivSaveActivity : ComponentActivity() {
         val appearance = Appearance.entries.firstOrNull { it.name == preferences.getString("appearance", null) } ?: Appearance.Material
         val themeMode = preferences.getString("theme_mode", null)
         val palette = preferences.readPalette()
+        val postcard = if (preferences.getBoolean("full_postcard_theme", false)) {
+            preferences.readHomePostcardTheme() ?: HomePostcardSession.randomTheme
+        } else null
         val scale = preferences.getInt("page_scale", 100).coerceIn(80, 110) / 100f
         val gallerySettings = GallerySettings(
             maskSensitiveContent = preferences.getBoolean("gallery_mask_sensitive_content", false),
@@ -170,7 +175,7 @@ class PixivSaveActivity : ComponentActivity() {
                         )
                     }
                 }
-                MeowraTheme(appearance, dark, palette) {
+                MeowraTheme(appearance, dark, palette, postcard?.colors(dark)) {
                     if (appearance == Appearance.Material) dialog()
                     else MiuixScaffold(containerColor = Color.Transparent) { dialog() }
                 }

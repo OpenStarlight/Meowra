@@ -30,8 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,17 +63,18 @@ import cn.starlight.meowra.ui.BackgroundCrop
 import cn.starlight.meowra.ui.BackgroundCropRatio
 import cn.starlight.meowra.ui.GalleryCoverAspect
 import cn.starlight.meowra.ui.LocalMeowraStyle
+import cn.starlight.meowra.ui.widget.MeowraIconButton
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
 import cn.starlight.meowra.ui.widget.PhotoCropPreview
 import cn.starlight.meowra.ui.widget.TopBarActionButton
+import cn.starlight.meowra.ui.widget.postcardBorder
 import cn.starlight.meowra.util.backgroundPicture
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator as MiuixProgressIndicator
-import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
-import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
+import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Close1
@@ -99,6 +98,7 @@ internal fun BackgroundCropScreen(
 ) {
     val style = LocalMeowraStyle.current
     val material = style.appearance == Appearance.Material
+    val postcard = style.postcard
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     var crop by rememberSaveable(stateSaver = listSaver(
         save = {
@@ -231,6 +231,8 @@ internal fun BackgroundCropScreen(
                             tabs = labels, selectedIndex = ratios.indexOf(crop.ratio),
                             onSelect = { selectRatio(ratios[it]) }, backdrop = null,
                             modifier = Modifier.fillMaxWidth(), minTabWidth = 48.dp,
+                            colors = if (postcard == null) GlassTabRowDefaults.primaryColors() else
+                                GlassTabRowDefaults.primaryColors(postcard.action).copy(selectedContentColor = postcard.onAction),
                         )
                     } else {
                         Row(
@@ -245,16 +247,20 @@ internal fun BackgroundCropScreen(
                                     FilterChip(
                                         selected = selected, onClick = select, label = { Text(label) }, enabled = image != null && !saving,
                                         shapes = FilterChipDefaults.shapes(shape = CircleShape, selectedShape = CircleShape, pressedShape = CircleShape),
-                                        colors = FilterChipDefaults.filterChipColors(),
+                                        border = postcard?.border ?: FilterChipDefaults.filterChipBorder(image != null && !saving, selected),
+                                        colors = if (postcard == null) FilterChipDefaults.filterChipColors() else FilterChipDefaults.filterChipColors(
+                                            containerColor = postcard.deviceCard, labelColor = postcard.ink,
+                                            selectedContainerColor = postcard.action, selectedLabelColor = postcard.onAction,
+                                        ),
                                     )
                                 } else {
                                     val colors = MiuixTheme.colorScheme
                                     Box(
-                                        Modifier.clip(CircleShape).background(if (selected) colors.primary else colors.secondaryVariant)
+                                        Modifier.postcardBorder().clip(CircleShape).background(if (selected) postcard?.action ?: colors.primary else colors.secondaryVariant)
                                             .selectable(selected, enabled = image != null && !saving, role = Role.RadioButton, onClick = select)
                                             .padding(horizontal = 14.dp, vertical = 8.dp),
                                     ) {
-                                        MiuixText(label, style = style.caption, color = if (selected) colors.onPrimary else colors.onSecondaryVariant)
+                                        MiuixText(label, style = style.caption, color = if (selected) postcard?.onAction ?: colors.onPrimary else colors.onSecondaryVariant)
                                     }
                                 }
                             }
@@ -285,8 +291,11 @@ internal fun BackgroundCropScreen(
         }
         val panel = Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-        if (material) Surface(panel, shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer, content = controls)
-        else MiuixCard(modifier = panel, cornerRadius = 20.dp, insideMargin = PaddingValues(0.dp)) { controls() }
+        if (material) Surface(
+            panel, shape = MaterialTheme.shapes.extraLarge, border = postcard?.border,
+            color = MaterialTheme.colorScheme.surfaceContainer, content = controls,
+        )
+        else MiuixCard(modifier = panel.postcardBorder(20.dp), cornerRadius = 20.dp, insideMargin = PaddingValues(0.dp)) { controls() }
     }
 }
 
@@ -294,12 +303,7 @@ internal fun BackgroundCropScreen(
 private fun CropIconButton(symbol: VariableSymbol, label: Int, enabled: Boolean, onClick: () -> Unit) {
     val style = LocalMeowraStyle.current
     val description = stringResource(label)
-    val icon: @Composable () -> Unit = {
+    MeowraIconButton(onClick, enabled = enabled, floatingSize = 44.dp) {
         Symbol(symbol, description, Modifier.size(22.dp), tint = if (enabled) style.text else style.secondaryText.copy(alpha = 0.5f))
     }
-    if (style.appearance == Appearance.Material) {
-        FilledTonalIconButton(onClick, IconButtonDefaults.shapes(shape = CircleShape, pressedShape = CircleShape), enabled = enabled, content = icon)
-    } else if (enabled && style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        GlassIconButton(onClick = onClick, shadow = Os4ControlShadow, content = icon)
-    } else MiuixIconButton(onClick = onClick, enabled = enabled, content = icon)
 }

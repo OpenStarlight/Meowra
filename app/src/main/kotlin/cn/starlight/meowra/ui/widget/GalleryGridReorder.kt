@@ -252,7 +252,8 @@ internal class GalleryGridReorder(
         val layout = gridState.layoutInfo
         if (originalOrder != source.value) return 0f
         val index = draggedIndex
-        val above = (layout.viewportStartOffset + edge - pointer.y) / edge
+        // 拖拽坐标已减去顶部内边距，靠近顶栏就开始滚动
+        val above = (edge - pointer.y) / edge
         val below = (pointer.y - layout.viewportEndOffset + edge) / edge
         return when {
             above > 0f && order.getOrNull(index - 1)?.let { canMove.value(id, it) } == true -> -above.coerceAtMost(1f) * edge * 14

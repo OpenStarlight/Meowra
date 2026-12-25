@@ -187,11 +187,11 @@
     <string name="settings_about">About</string>
     <string name="settings_about_summary">App and developer information</string>
     <string name="gallery_settings">Gallery Settings</string>
-    <string name="gallery_settings_summary">Manage gallery privacy and storage</string>
+    <string name="gallery_settings_summary">Customize gallery behavior</string>
     <string name="extension_settings">Extensions</string>
-    <string name="extension_settings_summary">Some fun experimental features that may be unstable</string>
+    <string name="extension_settings_summary">Fun features that may be unstable</string>
     <string name="hook_settings" translatable="false">Hook</string>
-    <string name="hook_settings_summary">Bring useful Meowra features to other apps</string>
+    <string name="hook_settings_summary">Bring useful features to other apps</string>
     <string name="hook_pixiv" translatable="false">Pixiv</string>
     <string name="hook_pixiv_summary">Add “Save to gallery” to the long-press menu on artwork detail pages</string>
     <string name="hook_pixiv_save">Save to gallery (Meowra)</string>
@@ -313,6 +313,9 @@
     <string name="theme_tab_background">Background</string>
     <string name="theme_mode">Color Mode</string>
     <string name="home_style">Home Style</string>
+    <string name="full_postcard_theme">Full Postcard Theme</string>
+    <string name="full_postcard_theme_summary">Apply the selected style to every screen</string>
+    <string name="postcard_weight">Weight %1$d</string>
     <string name="home_style_random">Random</string>
     <string name="home_style_brown">Cocoa Brown</string>
     <string name="home_style_yellow">Butter Yellow</string>
@@ -393,7 +396,6 @@
     <string name="bottom_bar_floating">Floating Bottom Bar</string>
     <string name="bottom_bar_floating_summary">Lift the navigation bar off the bottom edge</string>
     <string name="bottom_bar_blur">Progressive Blur</string>
-    <string name="top_bar_blur_summary">Gradually blur the content behind the top bar</string>
     <string name="bottom_bar_blur_summary">Gradually blur the content behind the top and bottom bars, fading into sharp
         content
     </string>

@@ -66,7 +66,6 @@ import kotlin.math.atan2
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.blur.ProgressiveBlur
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.material.sensor.rememberDeviceTilt
@@ -91,9 +90,9 @@ internal fun VerticalFloatingBar(
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
-    val preferredWidth = with(density) {
+    val preferredWidth = remember(measurer, labels, labelStyle) {
         val widest = labels.maxOf { measurer.measure(it, style = labelStyle, maxLines = 1, softWrap = false).size.width }
-        maxOf(76.dp, widest.toDp() + 16.dp) * labels.size + 8.dp
+        maxOf(76.dp, with(density) { widest.toDp() } + 16.dp) * labels.size + 8.dp
     }
     val currentSelect by rememberUpdatedState(onSelect)
     val currentPageProgress by rememberUpdatedState(pageProgress)
@@ -137,7 +136,7 @@ internal fun VerticalFloatingBar(
             val fraction = pull.coerceIn(-1f, 1f)
             with(density) { 4.dp.toPx() } * sign(fraction) * EaseOut.transform(abs(fraction))
         }
-        val tint = if (glass || blur) surface.copy(alpha = 0.4f) else surface
+        val tint = surface.copy(alpha = if (blur) 0.24f else 0.4f)
         val glowCenter: (Float) -> Float = { width ->
             val center = with(density) { 4.dp.toPx() } + (progress() + 0.5f) * cellPx
             if (direction > 0f) center else width - center
@@ -202,13 +201,9 @@ internal fun VerticalFloatingBar(
             }
         }
 
-        val surfaceEffect = when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && glass && backdrop != null ->
-                Modifier.floatingGlassSurface(backdrop, tint, blur, { press }, glowCenter, lightAngle)
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && blur && backdrop != null ->
-                Modifier.barBlur(backdrop, surface, ProgressiveBlur.Bottom, CircleShape).background(tint, CircleShape)
-            else -> Modifier.background(surface, CircleShape)
-        }
+        val surfaceEffect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && glass && backdrop != null) {
+            Modifier.floatingGlassSurface(backdrop, tint, blur, { press }, glowCenter, lightAngle)
+        } else Modifier.bottomBarSurface(backdrop.takeIf { blur }, surface, CircleShape)
         val tabs: @Composable (Modifier, Boolean, Color, () -> Float) -> Unit = { rowModifier, interactive, color, scale ->
             Row(rowModifier.height(56.dp)) {
                 icons.forEachIndexed { index, icon ->
@@ -251,7 +246,7 @@ internal fun VerticalFloatingBar(
                             alpha = if (dark) 0.2f else 0.1f,
                         ),
                     )
-                    .then(surfaceEffect)
+                    .then(surfaceEffect).postcardBorder()
                     .padding(4.dp),
                 contentAlignment = Alignment.Center,
             ) {

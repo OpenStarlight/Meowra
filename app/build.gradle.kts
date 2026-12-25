@@ -23,8 +23,8 @@ android {
         applicationId = "cn.starlight.meowra"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10009
-        versionName = "1.6.0"
+        versionCode = 10011
+        versionName = "1.7.0"
     }
 
     buildTypes {
@@ -76,6 +76,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.webkit)
+    implementation(libs.okhttp)
     compileOnly(libs.libxposed.api)
     implementation(libs.libxposed.service)
     implementation(libs.material.color.utilities)

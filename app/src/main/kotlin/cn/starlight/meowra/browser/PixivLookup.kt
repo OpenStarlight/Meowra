@@ -1,13 +1,10 @@
 package cn.starlight.meowra.browser
 
+import android.util.JsonReader
+import android.util.JsonToken
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
 import java.net.URI
 
 private const val pixivArtworkPath = """/(?:[a-z]{2}(?:-[a-z]{2})?/)?artworks/([0-9]+)"""
@@ -26,56 +23,85 @@ internal fun extractPixivPid(input: String): String? {
         }
 }
 
+internal fun pixivArtworkPidFromUrl(address: String): String? {
+    val uri = runCatching { URI(address) }.getOrNull() ?: return null
+    if (uri.rawUserInfo != null || !(uri.host.equals("pixiv.net", true) || uri.host.equals("www.pixiv.net", true))) return null
+    if (uri.scheme.equals("https", true)) {
+        if (uri.port != -1 && uri.port != 443) return null
+    } else if (!uri.scheme.equals("http", true) || uri.port != -1 && uri.port != 80) return null
+    val path = uri.rawPath ?: return null
+    return pixivArtworkPathInput.matchEntire(path)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }?.toString()
+}
+
 internal fun URI.isPixivOriginal(): Boolean =
     scheme.equals("https", true) && host.equals("i.pximg.net", true) &&
         rawUserInfo == null && (port == -1 || port == 443) && rawPath?.startsWith("/img-original/") == true
 
-internal suspend fun resolvePixivOriginalLinks(pid: String, userAgent: String): List<String>? {
+private fun JsonReader.readPixivOriginal(): String? {
+    var original: URI? = null
+    beginObject()
+    while (hasNext()) {
+        if (nextName() != "urls") {
+            skipValue()
+            continue
+        }
+        beginObject()
+        while (hasNext()) {
+            if (nextName() == "original") original = browserJsonHttpUri(nextString()) else skipValue()
+        }
+        endObject()
+    }
+    endObject()
+    return original?.takeIf { it.isPixivOriginal() }?.toASCIIString()
+}
+
+internal suspend fun resolvePixivOriginalLinks(
+    pid: String, userAgent: String, onFirstLink: (String) -> Unit = {},
+): List<String>? {
     if (pid.length !in 1..19 || pid.any { it !in '0'..'9' } || (pid.toLongOrNull() ?: 0L) <= 0) return null
     return try {
         withTimeoutOrNull(15_000) {
-            withContext(Dispatchers.IO) {
-                val connection = URI("https://www.pixiv.net/ajax/illust/$pid/pages").toURL().openConnection() as HttpURLConnection
-                try {
-                    connection.instanceFollowRedirects = false
-                    connection.connectTimeout = 5_000
-                    connection.readTimeout = 5_000
-                    connection.useCaches = false
-                    connection.setRequestProperty("User-Agent", userAgent)
-                    connection.setRequestProperty("Accept", "application/json")
-                    connection.setRequestProperty("Referer", "https://www.pixiv.net/")
-                    connection.setRequestProperty("Cache-Control", "no-cache, no-store")
-                    when (connection.responseCode) {
-                        HttpURLConnection.HTTP_FORBIDDEN, HttpURLConnection.HTTP_NOT_FOUND -> return@withContext emptyList()
-                        HttpURLConnection.HTTP_OK -> Unit
-                        else -> return@withContext null
-                    }
-                    val content = connection.inputStream.use { input ->
-                        val output = ByteArrayOutputStream()
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (true) {
-                            ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            if (output.size() + count > 1024 * 1024) return@withContext null
-                            output.write(buffer, 0, count)
+            browserGet(
+                URI("https://www.pixiv.net/ajax/illust/$pid/pages"), userAgent, "application/json",
+                disableCache = true, referer = "https://www.pixiv.net/",
+            ) { response ->
+                when (response.code) {
+                    403, 404 -> return@browserGet emptyList()
+                    200 -> Unit
+                    else -> return@browserGet null
+                }
+                if (response.body.contentLength() > 1024L * 1024) return@browserGet null
+                JsonReader(browserJsonInput(response.body).reader()).use { reader ->
+                    val originals = mutableListOf<String>()
+                    var success = false
+                    var hasPages = false
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "error" -> {
+                                if (success) return@browserGet null
+                                success = if (reader.peek() == JsonToken.STRING) reader.nextString().equals("false", true)
+                                else !reader.nextBoolean()
+                                if (!success) return@browserGet null
+                                originals.firstOrNull()?.let(onFirstLink)
+                            }
+                            "body" -> {
+                                if (hasPages) return@browserGet null
+                                hasPages = true
+                                reader.beginArray()
+                                while (reader.hasNext()) {
+                                    ensureActive()
+                                    val link = reader.readPixivOriginal() ?: return@browserGet null
+                                    originals.add(link)
+                                    if (success && originals.size == 1) onFirstLink(link)
+                                }
+                                reader.endArray()
+                            }
+                            else -> reader.skipValue()
                         }
-                        output.toString(Charsets.UTF_8.name())
                     }
-                    ensureActive()
-                    val response = JSONObject(content)
-                    if (response.getBoolean("error")) return@withContext null
-                    val pages = response.getJSONArray("body")
-                    val originals = ArrayList<String>(pages.length())
-                    for (index in 0 until pages.length()) {
-                        val original = pages.getJSONObject(index).getJSONObject("urls").getString("original")
-                        val uri = browserJsonHttpUri(original) ?: return@withContext null
-                        if (!uri.isPixivOriginal()) return@withContext null
-                        originals.add(uri.toASCIIString())
-                    }
-                    originals
-                } finally {
-                    connection.disconnect()
+                    reader.endObject()
+                    originals.takeIf { success && hasPages && reader.peek() == JsonToken.END_DOCUMENT }
                 }
             }
         }

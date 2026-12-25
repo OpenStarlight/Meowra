@@ -10,11 +10,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URI
 import java.util.Base64
 import kotlin.time.TimeSource
@@ -53,47 +53,39 @@ internal suspend fun downloadBrowserOriginal(
 ): String? = try {
     withTimeoutOrNull(12_000) {
         onDownloadProgress(null)
-        withContext(Dispatchers.IO) {
+        browserGet(
+            address, userAgent, "image/*", download = true,
+            referer = if (refererFix) imageReferer(address.toString()) else null,
+        ) { response ->
             val limit = 64L * 1024 * 1024
-            val connection = address.toURL().openConnection() as HttpURLConnection
-            try {
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 4_000
-                connection.readTimeout = 4_000
-                connection.setRequestProperty("User-Agent", userAgent)
-                connection.setRequestProperty("Accept", "image/*")
-                if (refererFix) imageReferer(address.toString())?.let { connection.setRequestProperty("Referer", it) }
-                if (connection.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
-                val length = connection.contentLengthLong
-                if (length == 0L || length > limit) return@withContext null
-                var copied = 0L
-                if (length > 0L) withContext(Dispatchers.Main.immediate) { onDownloadProgress(0f) }
-                var lastUpdate = TimeSource.Monotonic.markNow()
-                connection.inputStream.use { input ->
-                    output.outputStream().use { file ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (true) {
-                            ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            copied += count
-                            if (copied > limit) return@withContext null
-                            file.write(buffer, 0, count)
-                            if (length > 0L && copied < length && lastUpdate.elapsedNow().inWholeMilliseconds >= 80) {
-                                withContext(Dispatchers.Main.immediate) { onDownloadProgress(copied.toFloat() / length) }
-                                lastUpdate = TimeSource.Monotonic.markNow()
-                            }
-                        }
+            if (response.code != 200) return@browserGet null
+            val length = response.body.contentLength()
+            if (length == 0L || length > limit) return@browserGet null
+            var copied = 0L
+            if (length > 0L) launch(Dispatchers.Main) { onDownloadProgress(0f) }
+            var lastUpdate = TimeSource.Monotonic.markNow()
+            val input = response.body.byteStream()
+            output.outputStream().buffered(64 * 1024).use { file ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    copied += count
+                    if (copied > limit) return@browserGet null
+                    file.write(buffer, 0, count)
+                    if (length > 0L && copied < length && lastUpdate.elapsedNow().inWholeMilliseconds >= 80) {
+                        val progress = copied.toFloat() / length
+                        launch(Dispatchers.Main) { onDownloadProgress(progress) }
+                        lastUpdate = TimeSource.Monotonic.markNow()
                     }
                 }
-                if (copied == 0L || (length >= 0L && copied != length)) return@withContext null
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(output.path, bounds)
-                bounds.outMimeType?.takeIf { it.startsWith("image/") && bounds.outWidth > 0 && bounds.outHeight > 0 }
-                    ?.also { if (length > 0L) withContext(Dispatchers.Main.immediate) { onDownloadProgress(1f) } }
-            } finally {
-                connection.disconnect()
             }
+            if (copied == 0L || (length >= 0L && copied != length)) return@browserGet null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(output.path, bounds)
+            bounds.outMimeType?.takeIf { it.startsWith("image/") && bounds.outWidth > 0 && bounds.outHeight > 0 }
+                ?.also { if (length > 0L) launch(Dispatchers.Main) { onDownloadProgress(1f) } }
         }
     }
 } catch (error: Exception) {

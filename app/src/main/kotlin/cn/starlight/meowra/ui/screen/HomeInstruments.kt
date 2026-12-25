@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.starlight.meowra.R
+import cn.starlight.meowra.browser.BrowserWarmup
 import cn.starlight.meowra.browser.extractPixivPid
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.LocalBackgroundCardAlpha
@@ -153,6 +156,11 @@ internal fun HomeInstruments(
     }
 
     if (lookupOpen) {
+        val context = LocalContext.current
+        LaunchedEffect(context) {
+            BrowserWarmup.start(context)
+            BrowserWarmup.warmDns("https://www.pixiv.net")
+        }
         val field = rememberTextFieldState()
         val input = field.text.toString()
         val pid = extractPixivPid(input)

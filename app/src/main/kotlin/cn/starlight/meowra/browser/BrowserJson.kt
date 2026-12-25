@@ -5,67 +5,68 @@ import android.util.JsonToken
 import cn.starlight.meowra.util.encodeUrlPipes
 import cn.starlight.meowra.util.unescapeUrlSlashes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ResponseBody
 import java.io.BufferedInputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.SequenceInputStream
-import java.net.HttpURLConnection
 import java.net.URI
+
+private val jsonKeyPattern = Regex("""(?:[^.\[\]]+|\[\d+])(?:\.[^.\[\]]+|\[\d+])*""")
+private val jsonKeyPart = Regex("""([^.\[\]]+)|\[(\d+)]""")
+
+internal fun CoroutineScope.browserJsonInput(body: ResponseBody): BufferedInputStream =
+    object : FilterInputStream(body.byteStream()) {
+        private var remaining = 1024 * 1024
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            ensureActive()
+            val read = super.read(buffer, offset, minOf(length, remaining + 1))
+            if (read > remaining) throw IOException("JSON response is too large")
+            if (read > 0) remaining -= read
+            return read
+        }
+    }.buffered()
 
 internal suspend fun resolveBrowserJsonLinks(
     url: String, key: String, count: Int, userAgent: String, disableCache: Boolean,
+    onFirstLink: (String) -> Unit = {},
 ): List<String>? {
     if (count < 1) return null
-    val field = key.trim()
-    val path = if (field.isEmpty()) null else {
-        if (field.length > 1024 || !Regex("""(?:[^.\[\]]+|\[\d+])(?:\.[^.\[\]]+|\[\d+])*""").matches(field)) return null
-        Regex("""([^\.\[\]]+)|\[(\d+)]""").findAll(field).toList()
-    }
     return try {
         withTimeoutOrNull(15_000) {
             withContext(Dispatchers.IO) {
+                val field = key.trim()
+                val path = if (field.isEmpty()) null else {
+                    if (field.length > 1024 || !jsonKeyPattern.matches(field)) return@withContext null
+                    jsonKeyPart.findAll(field).toList()
+                }
                 var address = browserJsonHttpUri(url) ?: return@withContext null
+                val visited = mutableSetOf<String>()
                 repeat(6) {
                     ensureActive()
-                    val connection = address.toURL().openConnection() as HttpURLConnection
-                    try {
-                        connection.instanceFollowRedirects = false
-                        connection.connectTimeout = 5_000
-                        connection.readTimeout = 5_000
-                        connection.useCaches = !disableCache
-                        connection.setRequestProperty("User-Agent", userAgent)
-                        connection.setRequestProperty("Accept", "application/json, */*;q=0.8")
-                        if (disableCache) connection.setRequestProperty("Cache-Control", "no-cache, no-store")
-                        val status = connection.responseCode
-                        if (status in listOf(301, 302, 303, 307, 308)) {
-                            val location = connection.getHeaderField("Location")?.trim()?.takeIf { it.isNotEmpty() }
-                                ?: return@withContext null
-                            val redirected = if (location.startsWith('?')) {
-                                address.toString().substringBefore('#').substringBefore('?') + location
-                            } else address.resolve(location.encodeUrlPipes()).toString()
-                            address = browserJsonHttpUri(redirected) ?: return@withContext null
-                            return@repeat
-                        }
-                        if (status !in 200..299) return@withContext null
-                        val input = object : FilterInputStream(connection.inputStream) {
-                            private var remaining = 1024 * 1024
-
-                            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                                ensureActive()
-                                val read = super.read(buffer, offset, minOf(length, remaining + 1))
-                                if (read > remaining) throw IOException("JSON response is too large")
-                                if (read > 0) remaining -= read
-                                return read
+                    if (!visited.add(address.toString().substringBefore('#'))) return@withContext null
+                    var redirect: String? = null
+                    val links = browserGet(address, userAgent, "application/json, */*;q=0.8", disableCache) { response ->
+                        when (response.code) {
+                            301, 302, 303, 307, 308 -> {
+                                redirect = response.header("Location")?.trim()?.takeIf { it.isNotEmpty() }
+                                return@browserGet null
                             }
+                            !in 200..299 -> return@browserGet null
                         }
-                        return@withContext input.buffered().use { readBrowserJsonLinks(it, path, count) }
-                    } finally {
-                        connection.disconnect()
+                        browserJsonInput(response.body).use { readBrowserJsonLinks(it, path, count, onFirstLink) }
                     }
+                    val location = redirect ?: return@withContext links
+                    val redirected = if (location.startsWith('?')) {
+                        address.toString().substringBefore('#').substringBefore('?') + location
+                    } else address.resolve(location.encodeUrlPipes()).toString()
+                    address = browserJsonHttpUri(redirected) ?: return@withContext null
                 }
                 null
             }
@@ -76,7 +77,9 @@ internal suspend fun resolveBrowserJsonLinks(
     }
 }
 
-private fun readBrowserJsonLinks(input: BufferedInputStream, path: List<MatchResult>?, count: Int): List<String> {
+private fun readBrowserJsonLinks(
+    input: BufferedInputStream, path: List<MatchResult>?, count: Int, onFirstLink: (String) -> Unit,
+): List<String> {
     val links = mutableListOf<String>()
     // 去掉 UTF-8 BOM，再用数组包住响应以兼容顶层字符串
     input.mark(3)
@@ -89,7 +92,10 @@ private fun readBrowserJsonLinks(input: BufferedInputStream, path: List<MatchRes
             when (reader.peek()) {
                 JsonToken.STRING -> {
                     val value = reader.nextString()
-                    if (part == null) browserJsonHttpUri(value.trim())?.let { links.add(it.toASCIIString()) }
+                    if (part == null) browserJsonHttpUri(value.trim())?.let {
+                        links.add(it.toASCIIString())
+                        if (links.size == 1) onFirstLink(links.first())
+                    }
                 }
                 JsonToken.BEGIN_OBJECT -> {
                     val name = part?.groups?.get(1)?.value
@@ -131,9 +137,8 @@ private fun readBrowserJsonLinks(input: BufferedInputStream, path: List<MatchRes
     return links
 }
 
-internal fun browserJsonHttpUri(value: String): URI? = runCatching {
-    URI(value.unescapeUrlSlashes().encodeUrlPipes())
-}.getOrNull()?.takeIf {
-    (it.scheme.equals("https", true) || it.scheme.equals("http", true)) &&
-        !it.host.isNullOrBlank() && it.port in -1..65535
+internal fun browserJsonHttpUri(value: String): URI? {
+    if (!value.startsWith("https:", true) && !value.startsWith("http:", true)) return null
+    return runCatching { URI(value.unescapeUrlSlashes().encodeUrlPipes()) }.getOrNull()
+        ?.takeIf { !it.host.isNullOrBlank() && it.port in -1..65535 }
 }

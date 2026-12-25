@@ -37,7 +37,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.core.graphics.createBitmap
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -45,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.webkit.Navigation
 import androidx.webkit.NavigationListener
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import cn.starlight.meowra.R
@@ -524,16 +524,27 @@ internal class BrowserHost(context: Context, private val lifecycle: Lifecycle) :
     }
 }
 
+private object BrowserFeatures {
+    val navigation = WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)
+    val favicons = WebViewFeature.isFeatureSupported(WebViewFeature.DOWNLOAD_FAVICONS_ENABLED)
+    val backForwardCache = WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)
+    val cookies = WebViewFeature.isFeatureSupported(WebViewFeature.COOKIE_INTERCEPT)
+    val main = Handler(Looper.getMainLooper())
+}
+
 internal class BrowserPage(
     context: Context,
     backgroundColor: Int,
     settings: BrowserSettings,
     coverInitialLoad: Boolean = true,
     testMode: Boolean = false,
-    val pixivOriginal: String? = null,
-    initialUrl: String? = pixivOriginal,
+    private val pixiv: Boolean = false,
+    initialUrl: String? = null,
     onRendererGone: (BrowserPage) -> Unit,
 ) {
+    var initialUrl = initialUrl
+        private set
+    val pixivOriginal get() = if (pixiv) initialUrl else null
     private var appliedBackgroundColor = backgroundColor
     var historyIndex by mutableIntStateOf(0)
         private set
@@ -541,6 +552,8 @@ internal class BrowserPage(
         private set
     private val discardedHistory = mutableMapOf<Int, String?>()
     var awaitingResponseSince by mutableStateOf<Long?>(null)
+        private set
+    var loadFinished by mutableStateOf(false)
         private set
     private var navigation = 0L
     private var mayReveal = false
@@ -550,39 +563,38 @@ internal class BrowserPage(
     private var preRaster = false
     private var arrivalCover: ColorDrawable? = null
     private val closed = AtomicBoolean(false)
+    @Volatile private var pageRequest: BrowserPageRequest? = null
     private val bypassCache = testMode || settings.disableCache
-    private val refererFix = settings.refererFix || pixivOriginal != null
+    private val refererFix = settings.refererFix || pixiv
     private var loadingWithReferer = false
     private var navigationUrl: String? = null
-    private val observesNavigation by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER) }
+    private val observesNavigation get() = BrowserFeatures.navigation
     private var awaitingNavigation: Navigation? = null
     private var legacyWaitingUrl: String? = null
-    private var pixivLoadFailed = false
+    private var loadFailed = false
+    val hasVisibleContent get() = !closed.get() && !loadFailed && mayReveal && arrivalCover == null
     val needsPixivRetry: Boolean
-        get() = pixivOriginal != null && (pixivLoadFailed || awaitingResponseSince != null)
+        get() = pixivOriginal != null && (loadFailed || awaitingResponseSince != null)
 
     private val webView = lazy(LazyThreadSafetyMode.NONE) {
         WebView(context).also { view ->
             view.setBackgroundColor(appliedBackgroundColor)
             configureView(view, context, settings, coverInitialLoad, testMode, onRendererGone)
-            initialUrl?.let { loadIntoView(view, it, SystemClock.elapsedRealtime()) }
+            initialUrl?.let { loadIntoView(view, BrowserPageRequest(it, SystemClock.elapsedRealtime())) }
         }
     }
     val view: WebView by webView
+    val hasStarted get() = webView.isInitialized()
 
     init {
         if (initialUrl == null) webView.value
     }
 
     @MainThread
-    suspend fun preload() {
-        if (closed.get() || webView.isInitialized()) return
-        // 分帧创建远页，不等待其他页面的网络响应
-        withFrameNanos {}
-        if (!closed.get() && !webView.isInitialized()) {
-            webView.value
-            setRendering(false)
-        }
+    fun preload() {
+        if (closed.get() || hasStarted) return
+        view.onPause()
+        rendering = false
     }
 
     private fun configureView(
@@ -602,13 +614,17 @@ internal class BrowserPage(
             allowContentAccess = false
             cacheMode = if (bypassCache) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
             settings.userAgent.header?.let { userAgentString = it }
+            if (BrowserFeatures.favicons) WebSettingsCompat.setDownloadFaviconsEnabled(this, false)
+            if (BrowserFeatures.backForwardCache) WebSettingsCompat.setBackForwardCacheEnabled(this, !bypassCache)
+            if (BrowserFeatures.cookies) WebSettingsCompat.setCookiesIncludedInShouldInterceptRequest(this, true)
         }
+        val userAgent = view.settings.userAgentString
         if (coverInitialLoad) arrivalCover = ColorDrawable(appliedBackgroundColor).also { view.foreground = it }
         if (observesNavigation) {
             // WebView 在主线程发出导航回调，直接处理可避免把旧回调排到新加载之后
             WebViewCompat.addNavigationListener(view, { task ->
                 if (Looper.myLooper() == Looper.getMainLooper()) task.run()
-                else Handler(Looper.getMainLooper()).post(task)
+                else BrowserFeatures.main.post(task)
             }, object : NavigationListener {
                 override fun onNavigationStarted(navigation: Navigation) {
                     if (closed.get()) return
@@ -626,13 +642,41 @@ internal class BrowserPage(
                     if (!closed.get() && awaitingNavigation === navigation) {
                         awaitingNavigation = null
                         awaitingResponseSince = null
+                        if (!navigation.didCommit() || navigation.didCommitErrorPage()) loadFinished = true
                     }
                 }
             })
         }
         view.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val load = pageRequest ?: return null
+                val response = load.intercept(context, request, userAgent, bypassCache, refererFix, BrowserFeatures.cookies, {
+                    // 图片传输结束就腾出预加载名额，首帧和加载指示器仍由 WebView 回调控制
+                    BrowserFeatures.main.post {
+                        if (!closed.get() && pageRequest === load && navigationUrl == load.url) loadFinished = true
+                    }
+                }) { target ->
+                    BrowserFeatures.main.post {
+                        if (!closed.get() && pageRequest === load) {
+                            BrowserWarmup.warmDns(target.url)
+                            loadIntoView(view, target)
+                        }
+                    }
+                }
+                // 无正文时可能没有完成回调，重定向已经切换到新的请求
+                if (response != null && response.statusCode in 204..205) BrowserFeatures.main.post {
+                    if (!closed.get() && pageRequest === load) {
+                        loadFinished = true
+                        finishLegacyWait()
+                    }
+                }
+                return response
+            }
+
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 if (closed.get()) return
+                loadFinished = false
+                loadFailed = false
                 if (!observesNavigation) {
                     legacyWaitingUrl = url
                     if (awaitingResponseSince == null) awaitingResponseSince = SystemClock.elapsedRealtime()
@@ -662,6 +706,7 @@ internal class BrowserPage(
             override fun onPageFinished(view: WebView, url: String) {
                 finishLegacyWait(url)
                 if (!closed.get() && url == view.url) {
+                    loadFinished = true
                     if (testMode) view.evaluateJavascript(
                         """
                         (function () {
@@ -680,7 +725,8 @@ internal class BrowserPage(
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
-                    if (pixivOriginal != null) pixivLoadFailed = true
+                    loadFailed = true
+                    loadFinished = true
                     finishLegacyWait(request.url.toString())
                     if (testMode && !closed.get()) {
                         Toast.makeText(context, R.string.config_test_load_failed, Toast.LENGTH_SHORT).show()
@@ -693,14 +739,18 @@ internal class BrowserPage(
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
                 if (request.isForMainFrame) {
-                    if (pixivOriginal != null) pixivLoadFailed = true
+                    loadFailed = true
+                    loadFinished = true
                     finishLegacyWait(request.url.toString())
                 }
             }
 
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
-                if (error.url == pixivOriginal) pixivLoadFailed = true
+                if (error.url == navigationUrl || error.url == pixivOriginal) {
+                    loadFailed = true
+                    loadFinished = true
+                }
                 finishLegacyWait(error.url)
             }
 
@@ -719,12 +769,12 @@ internal class BrowserPage(
                     request.isForMainFrame && request.isRedirect && request.method == "GET"
                 ) {
                     val target = request.url.toString()
-                    imageReferer(target)?.let { referer ->
+                    if (imageReferer(target) != null) {
                         // 只接管跳到图床的这一跳，沿用原请求的计时，不再请求随机接口
                         val since = awaitingResponseSince ?: SystemClock.elapsedRealtime()
                         val current = navigation
                         return view.post {
-                            if (!closed.get() && current == navigation) loadIntoView(view, target, since, referer)
+                            if (!closed.get() && current == navigation) loadIntoView(view, BrowserPageRequest(target, since))
                         }
                     }
                 }
@@ -742,25 +792,28 @@ internal class BrowserPage(
                 return blocked
             }
         }
-        if (testMode || !observesNavigation) {
-            view.setDownloadListener { url, _, _, _, _ ->
-                finishLegacyWait(url)
-                if (testMode && !closed.get()) Toast.makeText(context, R.string.config_test_load_failed, Toast.LENGTH_SHORT).show()
-            }
+        view.setDownloadListener { url, _, _, _, _ ->
+            if (url == navigationUrl) loadFinished = true
+            finishLegacyWait(url)
+            if (testMode && !closed.get()) Toast.makeText(context, R.string.config_test_load_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
     @MainThread
-    fun load(url: String, awaitingSince: Long = SystemClock.elapsedRealtime()) {
-        if (closed.get()) return
-        loadIntoView(view, url, awaitingSince)
+    fun loadInitial(url: String, awaitingSince: Long = SystemClock.elapsedRealtime()) {
+        if (closed.get() || initialUrl != null) return
+        initialUrl = url
+        loadIntoView(view, BrowserPageRequest(url, awaitingSince))
     }
 
-    private fun loadIntoView(
-        view: WebView, url: String, awaitingSince: Long, referer: String? = if (refererFix) imageReferer(url) else null,
-    ) {
-        pixivLoadFailed = false
-        awaitingResponseSince = awaitingSince
+    private fun loadIntoView(view: WebView, request: BrowserPageRequest) {
+        val url = request.url
+        val referer = if (refererFix) imageReferer(url) else null
+        pageRequest?.cancel()
+        pageRequest = request
+        loadFailed = false
+        loadFinished = false
+        awaitingResponseSince = request.startedAt
         awaitingNavigation = null
         if (!observesNavigation) legacyWaitingUrl = url
         navigationUrl = url
@@ -928,7 +981,7 @@ internal class BrowserPage(
         val url = view.url ?: return null
         val host = view.parent as? BrowserHost ?: return null
         return view.captureBrowserImage(view.context.cacheDir, highQualitySave, refererFix, onDownloadProgress, onDownloadFinished, pixivOriginal) {
-            !closed.get() && mayReveal && arrivalCover == null && navigation == request && view.url == url &&
+            hasVisibleContent && navigation == request && view.url == url &&
                 view.isAttachedToWindow && host.activePage === view && isSelected()
         }
     }
@@ -936,6 +989,9 @@ internal class BrowserPage(
     @MainThread
     fun close(rendererGone: Boolean = false) {
         if (!closed.compareAndSet(false, true)) return
+        loadFinished = true
+        pageRequest?.cancel()
+        pageRequest = null
         if (!webView.isInitialized()) return
         awaitingResponseSince = null
         awaitingNavigation = null

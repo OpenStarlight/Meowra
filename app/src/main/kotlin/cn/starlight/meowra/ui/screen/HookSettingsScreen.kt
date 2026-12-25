@@ -23,7 +23,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -36,7 +39,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import cn.starlight.meowra.R
 import cn.starlight.meowra.hook.HookSettings
-import cn.starlight.meowra.hook.pixiv.PixivPackage
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.LocalBackgroundCardAlpha
 import cn.starlight.meowra.ui.LocalMeowraStyle
@@ -52,32 +54,42 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun HookSettingsContent() {
+    for (target in HookSettings.Target.entries) HookCard(target)
+}
+
+@Composable
+private fun HookCard(target: HookSettings.Target) {
     val manager = LocalContext.current.packageManager
-    var pixiv by remember { mutableStateOf<PackageInfo?>(null) }
+    var app by remember { mutableStateOf<PackageInfo?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         @Suppress("DEPRECATION")
-        pixiv = runCatching { manager.getPackageInfo(PixivPackage, 0) }.getOrNull()
+        app = runCatching { manager.getPackageInfo(target.packageName, 0) }.getOrNull()
     }
-    val icon = remember(pixiv) {
-        pixiv?.applicationInfo?.let { runCatching { manager.getApplicationIcon(it).toBitmap().asImageBitmap() }.getOrNull() }
+    val icon = remember(app) {
+        app?.applicationInfo?.let { runCatching { manager.getApplicationIcon(it).toBitmap().asImageBitmap() }.getOrNull() }
     }
     val style = LocalMeowraStyle.current
     val material = style.appearance == Appearance.Material
-    val checked = HookSettings.pixivEnabled
-    val enabled = pixiv != null || checked
-    val title = stringResource(R.string.hook_pixiv)
-    val version = pixiv?.let {
+    val inScope = target.inScope
+    val checked = target.enabled
+    val enabled = inScope && (app != null || checked)
+    val title = stringResource(target.title)
+    val version = app?.let {
         stringResource(R.string.hook_version, it.versionName.orEmpty(), PackageInfoCompat.getLongVersionCode(it))
     } ?: stringResource(R.string.hook_not_installed)
-    val summary = stringResource(R.string.hook_pixiv_summary)
+    val summary = stringResource(target.summary)
+    val details = if (inScope) Modifier else Modifier.graphicsLayer(
+        alpha = 0.6f,
+        colorFilter = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) },
+    )
     val content: @Composable () -> Unit = {
         Column(
-            Modifier.fillMaxWidth().toggleable(checked, enabled, Role.Switch, onValueChange = HookSettings::togglePixiv)
+            Modifier.fillMaxWidth().toggleable(checked, enabled, Role.Switch) { HookSettings.toggle(target, it) }
                 .padding(horizontal = 16.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
-                Modifier.fillMaxWidth(),
+                details.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -95,8 +107,13 @@ internal fun HookSettingsContent() {
                 if (material) Switch(checked, onCheckedChange = null, enabled = enabled)
                 else MiuixSwitch(checked, onCheckedChange = null, enabled = enabled)
             }
-            if (material) Text(summary, color = style.secondaryText, style = style.caption)
-            else MiuixText(summary, color = style.secondaryText, style = style.caption, fontSize = 14.sp)
+            if (material) Text(summary, details, color = style.secondaryText, style = style.caption)
+            else MiuixText(summary, details, color = style.secondaryText, style = style.caption, fontSize = 14.sp)
+            if (!inScope) {
+                val hint = stringResource(R.string.hook_scope_disabled)
+                if (material) Text(hint, color = MaterialTheme.colorScheme.error, style = style.caption)
+                else MiuixText(hint, color = MiuixTheme.colorScheme.error, style = style.caption)
+            }
         }
     }
     when {
@@ -110,11 +127,5 @@ internal fun HookSettingsContent() {
                 colors = GlassCardDefaults.colors(color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = LocalBackgroundCardAlpha.current)),
             ) { content() }
         else -> SettingGroup { content() }
-    }
-    if (checked && !HookSettings.pixivInScope) {
-        val hint = stringResource(R.string.hook_pixiv_setup)
-        val padding = Modifier.padding(horizontal = 12.dp)
-        if (material) Text(hint, padding, color = style.secondaryText, style = style.caption)
-        else MiuixText(hint, padding, color = style.secondaryText, style = style.caption)
     }
 }

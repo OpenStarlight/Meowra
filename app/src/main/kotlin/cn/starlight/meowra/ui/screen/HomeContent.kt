@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.starlight.meowra.R
+import cn.starlight.meowra.browser.BrowserWarmup
 import cn.starlight.meowra.ui.ImageConfiguration
 import cn.starlight.meowra.ui.LocalMeowraStyle
 
@@ -81,6 +82,9 @@ internal fun HomeContent(
     }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    LaunchedEffect(pressed) {
+        if (pressed) enabledConfigurations.singleOrNull()?.let { BrowserWarmup.warmDns(it.url) }
+    }
     var visible by remember { mutableStateOf(false) }
     var opened by rememberSaveable { mutableStateOf(false) }
     val arrival = remember { Animatable(if (opened) 1f else 0f) }

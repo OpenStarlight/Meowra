@@ -10,32 +10,39 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import cn.starlight.meowra.R
 import cn.starlight.meowra.hook.pixiv.PixivPackage
+import cn.starlight.meowra.hook.quark.QuarkPackage
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 
 internal object HookSettings : XposedServiceHelper.OnServiceListener {
+    enum class Target(val packageName: String, val title: Int, val summary: Int, val actionKey: String, val action: Int) {
+        Pixiv(PixivPackage, R.string.hook_pixiv, R.string.hook_pixiv_summary, "pixiv_action", R.string.hook_pixiv_save),
+        Quark(QuarkPackage, R.string.hook_quark, R.string.hook_quark_summary, "quark_action", R.string.hook_quark_parse);
+
+        var enabled by mutableStateOf(false)
+        var inScope by mutableStateOf(false)
+        lateinit var label: String
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private lateinit var settings: SharedPreferences
-    private lateinit var pixivAction: String
     private var service: XposedService? = null
-    var pixivEnabled by mutableStateOf(false)
-        private set
-    var pixivInScope by mutableStateOf(false)
-        private set
+    val pixivEnabled get() = Target.Pixiv.enabled
 
     fun connect(context: Context) {
-        pixivAction = context.getString(R.string.hook_pixiv_save)
+        for (target in Target.entries) target.label = context.getString(target.action)
         if (!::settings.isInitialized) {
             settings = context.getSharedPreferences("hooks", Context.MODE_PRIVATE)
-            pixivEnabled = settings.getBoolean(PixivPackage, false)
+            for (target in Target.entries) target.enabled = settings.getBoolean(target.packageName, false)
             XposedServiceHelper.registerListener(this)
         }
         sync()
     }
 
-    fun togglePixiv(enabled: Boolean) {
-        pixivEnabled = enabled
-        settings.edit { putBoolean(PixivPackage, enabled) }
+    fun toggle(target: Target, enabled: Boolean) {
+        if (!target.inScope) return
+        target.enabled = enabled
+        settings.edit { putBoolean(target.packageName, enabled) }
         sync()
     }
 
@@ -50,24 +57,28 @@ internal object HookSettings : XposedServiceHelper.OnServiceListener {
         main.post {
             if (this.service === service) {
                 this.service = null
-                pixivInScope = false
+                for (target in Target.entries) target.inScope = false
             }
         }
     }
 
     private fun sync() {
         val connected = service ?: return
-        pixivInScope = runCatching {
-            val scoped = PixivPackage in connected.scope
-            val enabled = pixivEnabled && scoped
+        runCatching {
+            val scope = connected.scope
             val remote = connected.getRemotePreferences("hooks")
-            if (remote.getBoolean(PixivPackage, false) != enabled || remote.getString("pixiv_action", null) != pixivAction) {
-                remote.edit {
-                    putBoolean(PixivPackage, enabled)
-                    putString("pixiv_action", pixivAction)
+            for (target in Target.entries) {
+                target.inScope = target.packageName in scope
+                val enabled = target.enabled && target.inScope
+                if (remote.getBoolean(target.packageName, false) != enabled || remote.getString(target.actionKey, null) != target.label) {
+                    remote.edit {
+                        putBoolean(target.packageName, enabled)
+                        putString(target.actionKey, target.label)
+                    }
                 }
             }
-            scoped
-        }.getOrDefault(false)
+        }.onFailure {
+            for (target in Target.entries) target.inScope = false
+        }
     }
 }

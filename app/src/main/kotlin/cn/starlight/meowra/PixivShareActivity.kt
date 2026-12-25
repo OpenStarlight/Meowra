@@ -5,7 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import cn.starlight.meowra.browser.extractPixivPid
-import java.net.URI
+import cn.starlight.meowra.browser.pixivArtworkPidFromUrl
 
 class PixivShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -16,13 +16,7 @@ class PixivShareActivity : Activity() {
                     intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(::extractPixivPid)
                         ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.let(::extractPixivPid)
                 }.getOrNull()
-                Intent.ACTION_VIEW -> intent.dataString?.let { address ->
-                    runCatching { URI(address) }.getOrNull()?.takeIf { uri ->
-                        (uri.scheme.equals("https", true) || uri.scheme.equals("http", true)) &&
-                            (uri.host.equals("pixiv.net", true) || uri.host.equals("www.pixiv.net", true)) &&
-                            uri.rawUserInfo == null
-                    }?.rawPath?.takeIf(artworkPath::matches)?.let(::extractPixivPid)
-                }
+                Intent.ACTION_VIEW -> intent.dataString?.let(::pixivArtworkPidFromUrl)
                 else -> null
             }
             if (pid != null) {
@@ -41,7 +35,5 @@ class PixivShareActivity : Activity() {
     companion object {
         const val ACTION_LOOKUP = "cn.starlight.meowra.action.PIXIV_LOOKUP"
         const val EXTRA_PID = "cn.starlight.meowra.extra.PIXIV_PID"
-
-        private val artworkPath = Regex("""/(?:[a-z]{2}(?:-[a-z]{2})?/)?artworks/[0-9]+/?""", RegexOption.IGNORE_CASE)
     }
 }

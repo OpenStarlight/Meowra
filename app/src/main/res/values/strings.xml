@@ -160,6 +160,7 @@
     </plurals>
     <string name="browser_image_save_failed">Could not save image!</string>
     <string name="browser_json_link_failed">Could not find an image URL in the JSON response!</string>
+    <string name="browser_page_load_failed">Could not load this page. Check your connection and try again.</string>
     <string name="browser_json_count_warning">“%1$s” was set to load %2$d but only returned %3$d</string>
     <string name="browser_renderer_gone">The browser could no longer display this page!</string>
     <string name="settings">Settings</string>
@@ -194,9 +195,12 @@
     <string name="hook_pixiv" translatable="false">Pixiv</string>
     <string name="hook_pixiv_summary">Add “Save to gallery” to the long-press menu on artwork detail pages</string>
     <string name="hook_pixiv_save">Save to gallery (Meowra)</string>
+    <string name="hook_quark">Quark</string>
+    <string name="hook_quark_summary">Add a “Parse link” button to the long-press menu for Pixiv links</string>
+    <string name="hook_quark_parse">Parse link</string>
     <string name="hook_version">Version: %1$s (%2$d)</string>
     <string name="hook_not_installed">Not installed</string>
-    <string name="hook_pixiv_setup">Enable Meowra in LSPosed, select Pixiv in its scope, then restart Pixiv.</string>
+    <string name="hook_scope_disabled">Scope not enabled</string>
     <string name="hook_gallery_unavailable">Could not open the gallery. Check storage access in Meowra.</string>
     <string name="extension_high_quality_save">High Quality Saving</string>
     <string name="extension_high_quality_save_summary">"Try to download a high quality original image if link supports\n

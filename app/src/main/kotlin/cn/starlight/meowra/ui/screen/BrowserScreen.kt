@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +62,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
@@ -84,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import cn.starlight.meowra.R
 import cn.starlight.meowra.browser.BrowserHost
 import cn.starlight.meowra.browser.BrowserLoadingIndicator
@@ -105,6 +108,7 @@ import cn.starlight.meowra.ui.widget.Os4ControlShadow
 import cn.starlight.meowra.ui.widget.contentSafeDrawing
 import cn.starlight.meowra.ui.widget.os4TextFieldColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
@@ -138,7 +142,7 @@ internal fun ConfigurationTestScreen(url: String, settings: BrowserSettings, onC
             Toast.makeText(context, R.string.browser_renderer_gone, Toast.LENGTH_SHORT).show()
         }
         page = testPage
-        testPage.load(url)
+        testPage.loadInitial(url)
         onDispose { testPage.close() }
     }
     Column(Modifier.fillMaxSize().background(background).windowInsetsPadding(WindowInsets.contentSafeDrawing)) {
@@ -187,9 +191,8 @@ internal fun BrowserScreen(
     val active = isRouteActive()
     val pages = session.pages
     val entries = pages.toList()
-    LaunchedEffect(entries, active) {
-        if (active && source is BrowserSource.Configuration) entries.forEach { it.preload() }
-    }
+    val page = entries.getOrNull(session.index)
+    val foreground = active && lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
     val movingHistoryState = remember(session) { mutableStateOf(false) }
     val pendingHistory = remember(session) { ArrayDeque<BrowserHistoryMove>() }
     LaunchedEffect(session.rendererLost, active) {
@@ -200,9 +203,9 @@ internal fun BrowserScreen(
     }
     val pendingLookup = session.pendingLookup
     val pendingConfiguration = (pendingLookup?.source as? BrowserSource.Configuration)?.item
-    val webViewReady = pendingConfiguration != null && BrowserWarmup.isReady
-    LaunchedEffect(pendingLookup, active, webViewReady) {
-        if (active && webViewReady) {
+    val prepareFirst = pendingLookup != null && (pendingConfiguration != null || pages.isEmpty())
+    LaunchedEffect(pendingLookup, foreground) {
+        if (foreground && prepareFirst && BrowserWarmup.awaitReady(context)) {
             withFrameNanos {}
             if (isRouteActive() && session.pendingLookup === pendingLookup) {
                 session.prepareFirstPage(context, currentBackground)
@@ -210,10 +213,17 @@ internal fun BrowserScreen(
         }
     }
     val settlingPixivPage = pendingLookup?.source is BrowserSource.Pixiv && movingHistoryState.value
-    LaunchedEffect(pendingLookup, active, settlingPixivPage) {
-        if (!active || pendingLookup == null || settlingPixivPage) return@LaunchedEffect
+    LaunchedEffect(pendingLookup, foreground, settlingPixivPage) {
+        if (!foreground || pendingLookup == null || settlingPixivPage) return@LaunchedEffect
         if (!isRouteActive() || session.pendingLookup !== pendingLookup) return@LaunchedEffect
-        val links = pendingLookup.result.await()
+        val first = if (prepareFirst) pendingLookup.firstLink.await() else null
+        if (first != null && isRouteActive() && session.pendingLookup === pendingLookup) {
+            BrowserWarmup.warmDns(first)
+            session.prepareFirstPage(context, currentBackground, first)
+        }
+        val links = pendingLookup.result.await() ?: if (pendingConfiguration != null && first != null &&
+            pages.isEmpty() && session.preparedPage?.hasVisibleContent == true
+        ) listOf(first) else null
         if (!isRouteActive() || session.pendingLookup !== pendingLookup ||
             (pendingLookup.source is BrowserSource.Pixiv && movingHistoryState.value)
         ) return@LaunchedEffect
@@ -239,6 +249,32 @@ internal fun BrowserScreen(
     var capturingImage by remember(session) { mutableStateOf(false) }
     var downloadingImage by remember(session) { mutableStateOf(false) }
     var downloadProgress by remember(session) { mutableStateOf<Float?>(null) }
+    if (foreground && page != null && session.index < entries.lastIndex && pendingLookup == null &&
+        !movingHistoryState.value && !capturingImage && galleryPage == null
+    ) {
+        val current = session.index
+        LaunchedEffect(session, entries, current) {
+            // 当前页和翻页前已启动的请求也占用名额，任意一页结束就补下一页
+            val loading = entries.filterTo(mutableListOf()) { (it === page || it.hasStarted) && !it.loadFinished }
+            for (position in current + 1..entries.lastIndex) {
+                val ahead = entries[position]
+                if (ahead.hasStarted) continue
+                ahead.initialUrl?.let(BrowserWarmup::warmDns)
+                // 把每帧只创建一页的等待放在网络传输期间
+                withFrameNanos {}
+                if (loading.size >= 2) {
+                    snapshotFlow { loading.count { !it.loadFinished } < 2 }.first { it }
+                    loading.removeAll { it.loadFinished }
+                }
+                if (!isRouteActive() || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                    session.index != current || session.pendingLookup != null || pages.getOrNull(position) !== ahead ||
+                    movingHistoryState.value || capturingImage || galleryPage != null
+                ) break
+                ahead.preload()
+                loading.add(ahead)
+            }
+        }
+    }
     var chromeVisible by rememberSaveable(source) { mutableStateOf(true) }
     var systemBarsVisible by remember(source) { mutableStateOf(chromeVisible) }
     val showChromeMillis = 180
@@ -383,10 +419,11 @@ internal fun BrowserScreen(
     }
     if (active && downloadingImage) BrowserDownloadProgressDialog(downloadProgress)
 
-    val page = entries.getOrNull(session.index)
-    val precedingPageCount = entries.subList(0, session.index.coerceAtMost(entries.size)).sumOf { it.historySize }
+    val precedingPageCount by remember(session) {
+        derivedStateOf { pages.toList().subList(0, session.index.coerceAtMost(pages.size)).sumOf { it.historySize } }
+    }
     val pagePosition = page?.let { precedingPageCount + it.historyIndex + 1 } ?: 0
-    val pageCount = entries.sumOf { it.historySize }
+    val pageCount by remember(session) { derivedStateOf { pages.sumOf { it.historySize } } }
     val refreshingPixiv = pendingLookup?.source is BrowserSource.Pixiv
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     var editingPage by remember(session) { mutableStateOf(false) }
@@ -544,7 +581,7 @@ internal fun BrowserScreen(
                             val background = webBackground.toArgb()
                             val previous = pages.getOrNull(current - 1)?.also { it.updateBackground(background) }
                             val next = pages.getOrNull(current + 1)?.also { it.updateBackground(background) }
-                            val selected = pages.getOrNull(current)?.also { it.updateBackground(background) }
+                            val selected = (pages.getOrNull(current) ?: session.preparedPage)?.also { it.updateBackground(background) }
                             host.showPage(selected, previous, next)
                         }
                         host.onSwipeUp = if (settings.operationGestures && canSwipe() && session.canDiscardCurrentPage) {

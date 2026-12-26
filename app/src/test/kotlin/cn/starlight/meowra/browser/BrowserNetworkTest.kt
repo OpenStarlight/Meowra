@@ -265,6 +265,13 @@ class BrowserNetworkTest {
         val target = fetch(start).use { requireNotNull(load.redirect(it.header("Location"))) }
         assertEquals(origin.resolve("/photo?q=1#part").toString(), target.url)
         assertEquals(25L, target.startedAt)
+        assertFalse(target.canRecord(start))
+        assertFalse(target.canRecord(start.substringBefore('#')))
+        assertTrue(target.canRecord(target.url))
+        val last = requireNotNull(target.redirect("/image.jpg"))
+        assertFalse(last.canRecord(start))
+        assertFalse(last.canRecord(target.url))
+        assertTrue(last.canRecord(last.url))
         fetch(target.url).use { assertEquals(200, it.code) }
         assertEquals(listOf("/random", "/photo"), hits)
         assertEquals("https://img.example/p%7Cq#x", load.redirect("https://img.example/p|q#x")?.url)

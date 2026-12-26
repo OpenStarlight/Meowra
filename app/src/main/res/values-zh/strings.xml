@@ -189,6 +189,35 @@
     <string name="browser_renderer_gone">浏览器无法显示此页面</string>
     <string name="settings">设置</string>
     <string name="browser_settings">浏览器设置</string>
+    <string name="browser_history">历史记录</string>
+    <string name="browser_history_summary">查看并重新打开浏览会话</string>
+    <string name="browser_history_mode">保存方式</string>
+    <string name="browser_history_off">关闭</string>
+    <string name="browser_history_off_summary">不记录任何会话</string>
+    <string name="browser_history_auto">自动</string>
+    <string name="browser_history_auto_summary">根据链接类型保存链接或图片</string>
+    <string name="browser_history_links">仅保存链接</string>
+
+    <string name="browser_history_links_summary">只记录链接。部分页面可能不会展示原先的图片</string>
+    <string name="browser_history_images">仅保存图片</string>
+    <string name="browser_history_images_summary">只保存图片。大会话可能占用大量存储空间</string>
+    <string name="browser_history_count">会话数上限</string>
+    <string name="browser_history_count_summary">会话数上限。当超过上限时最旧的会话会被删除</string>
+    <string name="browser_history_limit">单会话资源</string>
+    <string name="browser_history_limit_summary">单个会话达到此上限后停止保存数据</string>
+    <string name="browser_history_mb">%1$dMB</string>
+    <string name="browser_history_gb">%1$dGB</string>
+    <string name="browser_history_unlimited">无限制</string>
+    <string name="browser_history_empty">暂无历史记录</string>
+    <string name="browser_history_missing">无法打开此会话</string>
+    <string name="browser_history_time_range">%1$s ~ %2$s</string>
+    <plurals name="browser_history_pages">
+        <item quantity="other">%1$d 页</item>
+    </plurals>
+    <string name="browser_history_delete">删除这次会话和缓存的数据？</string>
+    <string name="browser_history_delete_title">删除会话</string>
+    <string name="browser_history_clear_title">清空历史记录</string>
+    <string name="browser_history_clear_message">删除所有浏览会话和缓存的数据？</string>
     <string name="browser_settings_summary">调整浏览器的行为</string>
     <string name="browser_settings_gesture_shortcuts">操作手势</string>
     <string name="browser_settings_gesture_shortcuts_summary">启用一些便捷的手势</string>
@@ -197,6 +226,7 @@
     <string name="browser_settings_disable_cache">禁用缓存</string>
     <string name="browser_settings_disable_cache_summary">刷新页面时绕过浏览器缓存</string>
     <string name="browser_settings_user_agent">UA 标识</string>
+    <string name="browser_settings_user_agent_summary">选择向网站报告的设备类型</string>
     <string name="browser_settings_loading_indicator">加载指示器</string>
     <string name="browser_loading_indicator_off">关</string>
     <string name="browser_loading_indicator_timeout">超时</string>

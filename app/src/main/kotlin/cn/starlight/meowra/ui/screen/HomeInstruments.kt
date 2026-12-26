@@ -79,6 +79,7 @@ internal fun HomeInstruments(
     onOpenConfigurations: () -> Unit,
     onLaunchCountClick: () -> Unit,
     onLookupPixiv: (String) -> Unit,
+    onOpenHistory: () -> Unit,
 ) {
     val style = LocalMeowraStyle.current
     val alpha = LocalBackgroundCardAlpha.current
@@ -91,62 +92,75 @@ internal fun HomeInstruments(
     val cardRadius = 16.dp
     val cardShape = RoundedCornerShape(cardRadius)
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val pidButton = Modifier.semantics { role = Role.Button }
+    val cardButton = Modifier.semantics { role = Role.Button }
     var lookupOpen by rememberSaveable { mutableStateOf(false) }
-    val openLookup: () -> Unit = { lookupOpen = true }
-    val pidContent: @Composable () -> Unit = {
-        Row(
-            Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}
-                .background(Brush.horizontalGradient(listOf(colors.deviceCard, colors.photoCard)), alpha = 0.7f * alpha)
-                .then(if (material) Modifier else Modifier.squircleBorder(1.dp, colors.outline, cardRadius))
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                BasicText(
-                    stringResource(R.string.pixiv_lookup),
-                    style = style.body.copy(color = colors.ink, fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp, lineHeight = 25.sp, shadow = textShadow),
-                )
-                BasicText(
-                    stringResource(R.string.pixiv_lookup_summary),
-                    style = labelStyle.copy(fontSize = 13.sp, lineHeight = 19.sp),
-                )
-            }
-            Canvas(Modifier.size(44.dp)) {
-                val ink = colors.accent
-                scale(size.width / 44f, pivot = Offset.Zero) {
-                    rotate(-12f, Offset(17f, 21f)) {
-                        drawRoundRect(colors.paper, Offset(5f, 6f), Size(24f, 30f), CornerRadius(3f))
-                        drawRoundRect(ink, Offset(5f, 6f), Size(24f, 30f), CornerRadius(3f), style = Stroke(1.5f))
-                        drawRoundRect(colors.photoCard, Offset(8f, 9f), Size(18f, 20f), CornerRadius(1.5f))
-                        drawCircle(ink, 2.3f, Offset(13f, 14f))
-                        drawLine(ink, Offset(10f, 25f), Offset(17f, 19f), 1.5f, StrokeCap.Round)
-                        drawLine(ink, Offset(17f, 19f), Offset(23f, 25f), 1.5f, StrokeCap.Round)
+    repeat(2) { index ->
+        val history = index == 1
+        val open: () -> Unit = if (history) onOpenHistory else ({ lookupOpen = true })
+        val cardContent: @Composable () -> Unit = {
+            Row(
+                Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}
+                    .background(Brush.horizontalGradient(listOf(colors.deviceCard, if (history) colors.launchCard else colors.photoCard)), alpha = 0.7f * alpha)
+                    .then(if (material) Modifier else Modifier.squircleBorder(1.dp, colors.outline, cardRadius))
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    BasicText(
+                        stringResource(if (history) R.string.browser_history else R.string.pixiv_lookup),
+                        style = style.body.copy(color = colors.ink, fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp, lineHeight = 25.sp, shadow = textShadow),
+                    )
+                    BasicText(
+                        stringResource(if (history) R.string.browser_history_summary else R.string.pixiv_lookup_summary),
+                        style = labelStyle.copy(fontSize = 13.sp, lineHeight = 19.sp),
+                    )
+                }
+                Canvas(Modifier.size(44.dp)) {
+                    val ink = colors.accent
+                    scale(size.width / 44f, pivot = Offset.Zero) {
+                        if (history) {
+                            drawCircle(colors.paper, 14f, Offset(23f, 22f))
+                            drawArc(ink, 205f, 300f, false, Offset(6f, 5f), Size(34f, 34f), style = Stroke(2.4f, cap = StrokeCap.Round))
+                            drawLine(ink, Offset(7.6f, 15f), Offset(5f, 7f), 2.4f, StrokeCap.Round)
+                            drawLine(ink, Offset(7.6f, 15f), Offset(15f, 13f), 2.4f, StrokeCap.Round)
+                            drawLine(ink, Offset(23f, 13f), Offset(23f, 22f), 2.2f, StrokeCap.Round)
+                            drawLine(ink, Offset(23f, 22f), Offset(30f, 26f), 2.2f, StrokeCap.Round)
+                            drawCircle(ink, 2f, Offset(23f, 22f))
+                            return@scale
+                        }
+                        rotate(-12f, Offset(17f, 21f)) {
+                            drawRoundRect(colors.paper, Offset(5f, 6f), Size(24f, 30f), CornerRadius(3f))
+                            drawRoundRect(ink, Offset(5f, 6f), Size(24f, 30f), CornerRadius(3f), style = Stroke(1.5f))
+                            drawRoundRect(colors.photoCard, Offset(8f, 9f), Size(18f, 20f), CornerRadius(1.5f))
+                            drawCircle(ink, 2.3f, Offset(13f, 14f))
+                            drawLine(ink, Offset(10f, 25f), Offset(17f, 19f), 1.5f, StrokeCap.Round)
+                            drawLine(ink, Offset(17f, 19f), Offset(23f, 25f), 1.5f, StrokeCap.Round)
+                        }
+                        drawLine(ink, Offset(33f, 32f), Offset(40f, 39f), 4f, StrokeCap.Round)
+                        drawCircle(colors.launchCard, 9f, Offset(27f, 26f))
+                        drawCircle(ink, 9f, Offset(27f, 26f), style = Stroke(2.2f))
+                        drawCircle(ink.copy(alpha = 0.55f), 1.6f, Offset(24f, 23f))
                     }
-                    drawLine(ink, Offset(33f, 32f), Offset(40f, 39f), 4f, StrokeCap.Round)
-                    drawCircle(colors.launchCard, 9f, Offset(27f, 26f))
-                    drawCircle(ink, 9f, Offset(27f, 26f), style = Stroke(2.2f))
-                    drawCircle(ink.copy(alpha = 0.55f), 1.6f, Offset(24f, 23f))
                 }
             }
         }
-    }
-    val paper = colors.paper.copy(alpha = alpha)
-    when {
-        material -> Surface(
-            onClick = openLookup, modifier = pidButton, border = colors.border,
-            shape = cardShape, color = paper, content = pidContent,
-        )
-        glass -> GlassCard(
-            modifier = pidButton, cornerRadius = cardRadius, insideMargin = PaddingValues(0.dp),
-            colors = GlassCardDefaults.colors(color = paper), pressFeedbackType = PressFeedbackType.Sink, onClick = openLookup,
-        ) { pidContent() }
-        else -> MiuixCard(
-            modifier = pidButton, cornerRadius = cardRadius, insideMargin = PaddingValues(0.dp),
-            colors = CardDefaults.defaultColors(color = paper), pressFeedbackType = PressFeedbackType.Sink, onClick = openLookup,
-        ) { pidContent() }
+        val paper = colors.paper.copy(alpha = alpha)
+        when {
+            material -> Surface(
+                onClick = open, modifier = cardButton, border = colors.border,
+                shape = cardShape, color = paper, content = cardContent,
+            )
+            glass -> GlassCard(
+                modifier = cardButton, cornerRadius = cardRadius, insideMargin = PaddingValues(0.dp),
+                colors = GlassCardDefaults.colors(color = paper), pressFeedbackType = PressFeedbackType.Sink, onClick = open,
+            ) { cardContent() }
+            else -> MiuixCard(
+                modifier = cardButton, cornerRadius = cardRadius, insideMargin = PaddingValues(0.dp),
+                colors = CardDefaults.defaultColors(color = paper), pressFeedbackType = PressFeedbackType.Sink, onClick = open,
+            ) { cardContent() }
+        }
     }
 
     if (lookupOpen) {

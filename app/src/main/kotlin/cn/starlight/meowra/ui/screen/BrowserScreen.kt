@@ -193,6 +193,12 @@ internal fun BrowserScreen(
     val foreground = active && lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
     val movingHistoryState = remember(session) { mutableStateOf(false) }
     val pendingHistory = remember(session) { ArrayDeque<BrowserHistoryMove>() }
+    LaunchedEffect(session.restoreFailed, active) {
+        if (session.restoreFailed && active) {
+            Toast.makeText(context, R.string.browser_history_missing, Toast.LENGTH_SHORT).show()
+            onClose()
+        }
+    }
     LaunchedEffect(session.rendererLost, active) {
         if (session.rendererLost && active) {
             Toast.makeText(context, R.string.browser_renderer_gone, Toast.LENGTH_SHORT).show()
@@ -258,18 +264,28 @@ internal fun BrowserScreen(
     var capturingImage by remember(session) { mutableStateOf(false) }
     var downloadingImage by remember(session) { mutableStateOf(false) }
     var downloadProgress by remember(session) { mutableStateOf<Float?>(null) }
-    if (foreground && page != null && session.index < entries.lastIndex && pendingLookup == null &&
+    if (foreground && page != null && entries.size > 1 && pendingLookup == null &&
         !movingHistoryState.value && !capturingImage && galleryPage == null
     ) {
         val current = session.index
         LaunchedEffect(session, entries, current) {
             // 当前页和翻页前已启动的请求也占用名额，任意一页结束就补下一页
             val loading = entries.filterTo(mutableListOf()) { (it === page || it.hasStarted) && !it.loadFinished }
-            for (position in current + 1..entries.lastIndex) {
+            val positions = sequence {
+                // 本地图片优先准备前后各三页，跳页后也能向回翻
+                for (offset in intArrayOf(1, -1, 2, -2, 3, -3)) {
+                    val position = current + offset
+                    if (entries.getOrNull(position)?.savedImage != null) yield(position)
+                }
+                for (position in current + 1..entries.lastIndex) {
+                    if (entries[position].savedImage == null) yield(position)
+                }
+            }
+            for (position in positions) {
                 val ahead = entries[position]
                 if (ahead.hasStarted) continue
-                ahead.initialUrl?.let(BrowserWarmup::warmDns)
-                // 把每帧只创建一页的等待放在网络传输期间
+                if (ahead.savedImage == null) ahead.initialUrl?.let(BrowserWarmup::warmDns)
+                // 每帧最多创建一页
                 withFrameNanos {}
                 if (loading.size >= 2) {
                     snapshotFlow { loading.count { !it.loadFinished } < 2 }.first { it }
@@ -364,11 +380,13 @@ internal fun BrowserScreen(
     }
     val refresh: () -> Unit = {
         if (isRouteActive() && !movingHistoryState.value && !capturingImage && galleryPage == null && session.pendingLookup == null) {
-            val next = when (source) {
-                is BrowserSource.Pixiv -> source
-                is BrowserSource.Configuration -> pickConfiguration()?.let { BrowserSource.Configuration(it) }
+            when (source) {
+                is BrowserSource.History -> page?.reloadSavedPage()
+                is BrowserSource.Pixiv -> session.load(context, source, webBackground.toArgb(), settings)
+                is BrowserSource.Configuration -> pickConfiguration()?.let {
+                    session.load(context, BrowserSource.Configuration(it), webBackground.toArgb(), settings)
+                }
             }
-            if (next != null) session.load(context, next, webBackground.toArgb(), settings)
         }
     }
     BackHandler(enabled = active) {
@@ -594,7 +612,7 @@ internal fun BrowserScreen(
             Box(Modifier.fillMaxWidth().height(64.dp).clipToBounds()) {
                 BrowserLoadingStatus(
                     settings.loadingIndicator,
-                    if (active) pendingLookup?.startedAt ?: page?.awaitingResponseSince else null,
+                    if (active) session.restoringSince ?: pendingLookup?.startedAt ?: page?.awaitingResponseSince else null,
                     Modifier.align(AbsoluteAlignment.CenterLeft).absolutePadding(left = 20.dp),
                 )
                 androidx.compose.animation.AnimatedVisibility(

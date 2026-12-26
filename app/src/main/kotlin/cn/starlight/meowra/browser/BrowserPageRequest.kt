@@ -68,6 +68,12 @@ internal class BrowserPageRequest(
     @Volatile private var cancelled = false
     @Volatile private var call: Call? = null
     @Volatile private var readAhead: ImageReadAhead? = null
+    @Volatile private var skipHistory = false
+
+    fun canRecord(address: String): Boolean {
+        val document = address.substringBefore('#')
+        return document !in visited && (!skipHistory || document != url.substringBefore('#'))
+    }
 
     fun cancel() {
         cancelled = true
@@ -137,7 +143,7 @@ internal class BrowserPageRequest(
     fun interceptMainGet(
         context: Context, address: String, requestHeaders: Map<String, String>, userAgent: String,
         disableCache: Boolean, refererFix: Boolean, cookieIntercept: Boolean,
-        onImageRead: () -> Unit, onRedirect: (BrowserPageRequest) -> Unit,
+        history: BrowserHistoryRecording.Page?, onImageRead: () -> Unit, onRedirect: (BrowserPageRequest) -> Unit,
     ): WebResourceResponse? {
         if (claimed.get()) return null
         val target = address.toHttpUrlOrNull() ?: return null
@@ -162,10 +168,14 @@ internal class BrowserPageRequest(
                     if (manager.acceptCookie()) cookies.forEach { manager.setCookie(target.toString(), it) }
                 }
                 if (response.isRedirect) {
+                    skipHistory = true
                     val next = redirect(response.header("Location")) ?: throw IOException("Invalid redirect")
                     // WebView 不接受 3xx，先通知主线程导航到目标地址，再收尾旧响应
                     call = null
-                    if (!cancelled) onRedirect(next)
+                    if (!cancelled) {
+                        history?.resolvedLink(next.url)
+                        onRedirect(next)
+                    }
                     response.closeRedirect()
                     return WebResourceResponse("text/plain", null, 204, "No Content", emptyMap(), "".byteInputStream())
                 }
@@ -178,8 +188,13 @@ internal class BrowserPageRequest(
                     .filterKeys { it != "set-cookie" && it != "transfer-encoding" && it != "connection" }
                     .mapValues { it.value.joinToString(", ") }
                 val stream = responseStream(response.body, onImageRead.takeIf { type?.type == "image" })
+                skipHistory = !response.isSuccessful || response.code in 204..206 || mime.endsWith("/json") || mime.endsWith("+json")
+                if (skipHistory && !cancelled) history?.discard(0)
+                val content = if (history == null || skipHistory || cancelled) stream else {
+                    history.response(url, mime, response.body.contentLength(), stream)
+                }
                 return WebResourceResponseCompat(
-                    mime, type?.charset()?.name(), response.code, reason, responseHeaders, stream,
+                    mime, type?.charset()?.name(), response.code, reason, responseHeaders, content,
                 ).apply {
                     if (cookieIntercept && cookies.isNotEmpty()) setCookies(cookies)
                 }.toWebResourceResponse()

@@ -21,6 +21,34 @@ import kotlin.time.TimeSource
 
 internal data class BrowserImage(val file: File, val name: String, val mime: String)
 
+internal suspend fun BrowserHistoryImage.copyForGallery(cacheDir: File, isCurrent: () -> Boolean): BrowserImage? {
+    var temporary: File? = null
+    return try {
+        val image = withContext(Dispatchers.IO) {
+            val output = File.createTempFile("history-", ".image", cacheDir).also { temporary = it }
+            open().use { input ->
+                output.outputStream().use { destination ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        destination.write(buffer, 0, count)
+                    }
+                }
+            }
+            val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: mime.substringAfter('/').substringBefore('+')
+            BrowserImage(output, "history-${file.nameWithoutExtension}.$extension", mime)
+        }
+        if (isCurrent()) image.also { temporary = null } else null
+    } catch (error: Exception) {
+        if (error is CancellationException) throw error
+        null
+    } finally {
+        temporary?.delete()
+    }
+}
+
 private val pixivMasterPath = Regex("""/(?:c/[^/]+/)?img-master(/img/(?:[^/]+/)*[^/]+)_master[0-9]+(\.[A-Za-z0-9]+)$""")
 
 internal fun imageReferer(address: String): String? {

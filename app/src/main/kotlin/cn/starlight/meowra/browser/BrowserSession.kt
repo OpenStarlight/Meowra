@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
 import cn.starlight.meowra.ui.ConfigurationReturnType
 import cn.starlight.meowra.ui.ImageConfiguration
 import kotlinx.coroutines.CancellationException
@@ -16,15 +17,35 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 
 internal sealed interface BrowserSource {
-    data class Configuration(val item: ImageConfiguration) : BrowserSource
-    data class Pixiv(val pid: String) : BrowserSource
+    sealed interface Live : BrowserSource
+    data class Configuration(val item: ImageConfiguration) : Live
+    data class Pixiv(val pid: String) : Live
+    data class History(val id: String) : BrowserSource
 }
 
-internal class BrowserSession(private val scope: CoroutineScope) {
+// 配置变更只保留页面数据，WebView 和 Activity 随旧界面释放
+internal class BrowserHistoryState : ViewModel() {
+    class Page(
+        val url: String, val recording: BrowserHistoryRecording.Page, val image: BrowserHistoryImage?, val disableCache: Boolean,
+    )
+
+    var recording: BrowserHistoryRecording? = null
+    val pages = mutableListOf<Page>()
+    var index = 0
+
+    override fun onCleared() {
+        recording?.save(complete = true)
+    }
+}
+
+internal class BrowserSession(
+    private val scope: CoroutineScope, private val history: BrowserHistory, private val retained: BrowserHistoryState? = null,
+) {
     class LinkRequest(
-        val source: BrowserSource, val settings: BrowserSettings, val startedAt: Long,
+        val source: BrowserSource.Live, val settings: BrowserSettings, val startedAt: Long,
         val firstLink: Deferred<String?>, val secondLink: Deferred<String?>?, val result: Deferred<List<String>?>,
     )
 
@@ -41,13 +62,61 @@ internal class BrowserSession(private val scope: CoroutineScope) {
     private var closed = false
     private val discardedPixivOriginals = mutableSetOf<String>()
 
-    fun start(context: Context, source: BrowserSource, backgroundColor: Int, settings: BrowserSettings) {
+    private var recording: BrowserHistoryRecording? = null
+    private var restoreJob: Job? = null
+    var restoringSince by mutableStateOf<Long?>(null)
+        private set
+    var restoreFailed by mutableStateOf(false)
+        private set
+
+    fun start(
+        context: Context, source: BrowserSource, backgroundColor: Int, settings: BrowserSettings,
+        enabled: List<ImageConfiguration>,
+    ) {
         if (started || closed) return
         started = true
-        load(context, source, backgroundColor, settings)
+        if (source is BrowserSource.History) {
+            restoringSince = SystemClock.elapsedRealtime()
+            restoreJob = scope.launch {
+                val saved = history.restore(source.id)
+                if (closed) return@launch
+                restoringSince = null
+                if (saved == null) {
+                    restoreFailed = true
+                    return@launch
+                }
+                val (session, entries) = saved
+                pages.addAll(entries.map { entry ->
+                    BrowserPage(
+                        context, backgroundColor, settings, pixiv = session.pixiv && entry.image == null,
+                        initialUrl = entry.url, savedImage = entry.image, onRendererGone = ::onRendererGone,
+                    )
+                })
+            }
+        } else if (source is BrowserSource.Live) {
+            val title = when (source) {
+                is BrowserSource.Pixiv -> "Pixiv · ${source.pid}"
+                is BrowserSource.Configuration -> enabled.ifEmpty { listOf(source.item) }
+                    .joinToString(" · ", limit = 3, truncated = "…") { it.name }
+            }
+            recording = retained?.recording ?: history.record(settings, title, source is BrowserSource.Pixiv)
+            if (retained != null && retained.recording != null) {
+                retained.recording = null
+                for (page in retained.pages) {
+                    pages.add(BrowserPage(
+                        context, backgroundColor, settings.copy(disableCache = page.disableCache),
+                        pixiv = source is BrowserSource.Pixiv, initialUrl = page.url, recording = page.recording,
+                        savedImage = page.image, onRendererGone = ::onRendererGone,
+                    ))
+                }
+                index = retained.index.coerceAtMost(pages.lastIndex.coerceAtLeast(0))
+                retained.pages.clear()
+            }
+            if (pages.isEmpty()) load(context, source, backgroundColor, settings)
+        }
     }
 
-    fun load(context: Context, source: BrowserSource, backgroundColor: Int, settings: BrowserSettings) {
+    fun load(context: Context, source: BrowserSource.Live, backgroundColor: Int, settings: BrowserSettings) {
         if (closed || pendingLookup != null) return
         val startedAt = SystemClock.elapsedRealtime()
         val configuration = (source as? BrowserSource.Configuration)?.item
@@ -95,7 +164,7 @@ internal class BrowserSession(private val scope: CoroutineScope) {
         if (pixiv && (pages.isNotEmpty() || discardedPixivOriginals.isNotEmpty())) return
         if (preparedPage == null) preparedPage = BrowserPage(
             context, backgroundColor, lookup.settings, coverInitialLoad = pages.isEmpty(),
-            pixiv = pixiv, onRendererGone = ::onRendererGone,
+            pixiv = pixiv, recording = recording?.Page(fromJson = !pixiv), onRendererGone = ::onRendererGone,
         )
         if (url != null) preparedPage?.loadInitial(url, lookup.startedAt)
     }
@@ -106,7 +175,7 @@ internal class BrowserSession(private val scope: CoroutineScope) {
         val pixiv = lookup.source is BrowserSource.Pixiv
         preparedNext = BrowserPage(
             context, backgroundColor, lookup.settings, coverInitialLoad = pixiv, pixiv = pixiv,
-            initialUrl = url, onRendererGone = ::onRendererGone,
+            initialUrl = url, recording = recording?.Page(fromJson = !pixiv), onRendererGone = ::onRendererGone,
         )
         preparedNext?.preload()
     }
@@ -120,7 +189,7 @@ internal class BrowserSession(private val scope: CoroutineScope) {
         pendingLookup = null
         if (request.source is BrowserSource.Configuration || (pages.isEmpty() && discardedPixivOriginals.isEmpty())) {
             links.getOrNull(1)?.let(BrowserWarmup::warmDns)
-            openPages(context, links, backgroundColor, request.settings, request.startedAt, request.source is BrowserSource.Pixiv)
+            openPages(context, links, backgroundColor, request.settings, request.startedAt, request.source)
             return
         }
 
@@ -128,7 +197,8 @@ internal class BrowserSession(private val scope: CoroutineScope) {
         val previous = pages.toList()
         val selected = previous.getOrNull(index)
         fun originalPage(address: String) = BrowserPage(
-            context, backgroundColor, request.settings, pixiv = true, initialUrl = address, onRendererGone = ::onRendererGone,
+            context, backgroundColor, request.settings, pixiv = true, initialUrl = address,
+            recording = recording?.Page(), onRendererGone = ::onRendererGone,
         )
         if (visibleLinks.size != previous.size || visibleLinks.indices.any { visibleLinks[it] != previous[it].pixivOriginal }) {
             val retained = HashMap<String?, ArrayDeque<BrowserPage>>(previous.size)
@@ -148,14 +218,20 @@ internal class BrowserSession(private val scope: CoroutineScope) {
             pages[index] = originalPage(visibleLinks[index])
             selected.close()
         }
+        recording?.arrange(pages.mapNotNull { it.recording })
     }
 
     private fun openPages(
-        context: Context, links: List<String>, backgroundColor: Int, settings: BrowserSettings, startedAt: Long, pixiv: Boolean = false,
+        context: Context, links: List<String>, backgroundColor: Int, settings: BrowserSettings, startedAt: Long,
+        lookup: BrowserSource.Live? = null,
     ) {
+        val pixiv = lookup is BrowserSource.Pixiv
+        val fromJson = lookup is BrowserSource.Configuration
         val first = pages.isEmpty()
         val next = if (first) 0 else index + 1
-        val page = preparedPage ?: BrowserPage(context, backgroundColor, settings, first, pixiv = pixiv, onRendererGone = ::onRendererGone)
+        val page = preparedPage ?: BrowserPage(
+            context, backgroundColor, settings, first, pixiv = pixiv, recording = recording?.Page(fromJson), onRendererGone = ::onRendererGone,
+        )
         val second = preparedNext?.takeIf { it.initialUrl == links.getOrNull(1) }
         if (second == null) preparedNext?.close()
         preparedPage = null
@@ -169,12 +245,13 @@ internal class BrowserSession(private val scope: CoroutineScope) {
                     position == 1 && second != null -> second.takeUnless { it.isClosed }
                     else -> BrowserPage(
                         context, backgroundColor, settings, coverInitialLoad = pixiv, pixiv = pixiv,
-                        initialUrl = url, onRendererGone = ::onRendererGone,
+                        initialUrl = url, recording = recording?.Page(fromJson), onRendererGone = ::onRendererGone,
                     )
                 }
             })
         }
         index = next
+        recording?.arrange(pages.mapNotNull { it.recording })
     }
 
     private fun onRendererGone(failed: BrowserPage) {
@@ -187,6 +264,7 @@ internal class BrowserSession(private val scope: CoroutineScope) {
         if (failedIndex < 0) return
         if (failedIndex == index) rendererLost = true
         pages.removeAt(failedIndex)
+        recording?.arrange(pages.mapNotNull { it.recording })
         index = if (failedIndex < index) index - 1 else index.coerceAtMost(pages.lastIndex.coerceAtLeast(0))
         historyJob?.cancel()
     }
@@ -202,6 +280,7 @@ internal class BrowserSession(private val scope: CoroutineScope) {
 
         page.pixivOriginal?.let { discardedPixivOriginals.add(it) }
         pages.removeAt(index)
+        recording?.arrange(pages.mapNotNull { it.recording })
         val followingPageExists = index in pages.indices
         if (!followingPageExists) index = pages.lastIndex.coerceAtLeast(0)
         pages.getOrNull(index)?.moveToHistoryBoundary(atEnd = !followingPageExists)
@@ -234,11 +313,45 @@ internal class BrowserSession(private val scope: CoroutineScope) {
         preparedPage = null
         preparedNext?.close()
         preparedNext = null
+        recording?.arrange(pages.mapNotNull { it.recording })
     }
 
-    fun close() {
+    fun saveHistory() {
+        recording?.save()
+    }
+
+    fun finishHistory() {
+        recording?.save(complete = true)
+        recording = null
+        restoreJob?.cancel()
+    }
+
+    fun close(keep: BrowserHistoryState? = null) {
         if (closed) return
         closed = true
+        val current = recording
+        if (keep != null && current != null) {
+            synchronized(current) {
+                keep.recording = current
+                keep.pages.clear()
+                pages.forEachIndexed { position, page ->
+                    val record = page.recording ?: return@forEachIndexed
+                    if (position == index) keep.index = keep.pages.size + page.historyIndex
+                    if (record.entries.isEmpty()) {
+                        page.initialUrl?.let { keep.pages.add(BrowserHistoryState.Page(it, record, null, page.bypassCache)) }
+                    } else for (entry in record.entries.values) {
+                        val item = if (record.entries.size == 1 && 0 in record.entries) record else {
+                            current.Page().also { it.entries[0] = entry }
+                        }
+                        val image = entry.image.takeUnless { entry.link || entry.overflow }
+                        keep.pages.add(BrowserHistoryState.Page(entry.url, item, image, page.bypassCache))
+                    }
+                }
+                current.arrange(keep.pages.map { it.recording })
+            }
+            recording = null
+        }
+        finishHistory()
         cancelLookup()
         historyJob?.cancel()
         pages.forEach { it.close() }

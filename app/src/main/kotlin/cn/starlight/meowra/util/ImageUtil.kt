@@ -220,7 +220,7 @@ private fun decodeImageBitmap(
     }
 }
 
-private fun decodeImageStream(
+internal fun decodeImageStream(
     maxSize: Int, fitHeight: Int?, fitWidth: Boolean, tileSize: IntSize? = null, open: (headerOnly: Boolean) -> InputStream?,
 ): Bitmap? {
     fun decode(options: BitmapFactory.Options) = open(options.inJustDecodeBounds)?.use { BitmapFactory.decodeStream(it, null, options) }

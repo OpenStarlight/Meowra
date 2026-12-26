@@ -174,7 +174,7 @@
     <string name="gallery_video_speed_custom">Custom speed</string>
     <string name="gallery_video_speed_hint">Enter a speed from 0.25 to 4, with up to two decimal places</string>
     <string name="gallery_video_speed_unsupported">This video does not support that speed. Kept the previous speed</string>
-    <string name="gallery_video_failed">Unable to play this video</string>
+    <string name="gallery_video_failed">Could not play this video</string>
     <string name="gallery_video_saved">Video saved</string>
     <string name="gallery_video_time_unknown">--:--</string>
     <string name="browser_previous_page">Previous page</string>
@@ -199,6 +199,39 @@
     <string name="browser_renderer_gone">The browser could no longer display this page</string>
     <string name="settings">Settings</string>
     <string name="browser_settings">Browser Settings</string>
+    <string name="browser_history">History</string>
+    <string name="browser_history_summary">Reopen a previous session</string>
+    <string name="browser_history_mode">Save mode</string>
+    <string name="browser_history_off">Off</string>
+    <string name="browser_history_off_summary">Don\'t record any sessions</string>
+    <string name="browser_history_auto">Auto</string>
+    <string name="browser_history_auto_summary">Save links or images according to the link type</string>
+    <string name="browser_history_links">Links only</string>
+    <string name="browser_history_links_summary">Save links only. Some pages may not display the original image</string>
+    <string name="browser_history_images">Images only</string>
+    <string name="browser_history_images_summary">Save images only. Large sessions may consume significant storage
+        space
+    </string>
+    <string name="browser_history_count">Session limit</string>
+    <string name="browser_history_count_summary">Maximum count of sessions. The oldest will be deleted if exceeding the
+        limit
+    </string>
+    <string name="browser_history_limit">Storage per session</string>
+    <string name="browser_history_limit_summary">Stop saving data when a session reaches this limit</string>
+    <string name="browser_history_mb">%1$d MB</string>
+    <string name="browser_history_gb">%1$d GB</string>
+    <string name="browser_history_unlimited">Unlimited</string>
+    <string name="browser_history_empty">No saved sessions yet</string>
+    <string name="browser_history_missing">Could not open this session</string>
+    <string name="browser_history_time_range">%1$s ~ %2$s</string>
+    <plurals name="browser_history_pages">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
+    <string name="browser_history_delete">Delete this session and its cached data?</string>
+    <string name="browser_history_delete_title">Delete session</string>
+    <string name="browser_history_clear_title">Clear history</string>
+    <string name="browser_history_clear_message">Delete all sessions and their cached data?</string>
     <string name="browser_settings_summary">Customize browser behavior</string>
     <string name="browser_settings_gesture_shortcuts">Gesture Shortcuts</string>
     <string name="browser_settings_gesture_shortcuts_summary">Enable extra swipe gestures</string>
@@ -207,6 +240,7 @@
     <string name="browser_settings_disable_cache">Disable Cache</string>
     <string name="browser_settings_disable_cache_summary">Refresh pages without using the browser cache</string>
     <string name="browser_settings_user_agent">User Agent</string>
+    <string name="browser_settings_user_agent_summary">Choose which device type websites see</string>
     <string name="browser_settings_loading_indicator">Loading Indicator</string>
     <string name="browser_loading_indicator_off">Off</string>
     <string name="browser_loading_indicator_timeout">On timeout</string>

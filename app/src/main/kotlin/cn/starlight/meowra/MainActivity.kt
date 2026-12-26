@@ -32,6 +32,8 @@ import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import cn.starlight.meowra.browser.BrowserHistoryMode
+import cn.starlight.meowra.browser.BrowserHistoryState
 import cn.starlight.meowra.browser.BrowserLoadingIndicator
 import cn.starlight.meowra.ui.AppLanguage
 import cn.starlight.meowra.ui.Appearance
@@ -102,6 +104,7 @@ class MainActivity : ComponentActivity() {
         else pendingSharedPixivPid = savedInstanceState.getString(PixivShareActivity.EXTRA_PID)
         enableEdgeToEdge()
         val homePostcards = ViewModelProvider(this)[HomePostcardSession::class.java]
+        val browserHistoryState = ViewModelProvider(this)[BrowserHistoryState::class.java]
         val gallery = GalleryStore(applicationContext)
         lifecycleScope.launch {
             val available = SystemUtil.hasRoot()
@@ -131,8 +134,9 @@ class MainActivity : ComponentActivity() {
                 forceBlurRecentsPreview = preferences.getBoolean("gallery_force_blur_recents_preview", false),
             ),
         )
+        val browserDefaults = BrowserSettings()
         var browserSettings by mutableStateOf(
-            BrowserSettings(
+            browserDefaults.copy(
                 operationGestures = preferences.getBoolean("browser_operation_gestures", false),
                 swapButtons = preferences.getBoolean("swap_browser_buttons", false),
                 disableCache = preferences.getBoolean("browser_disable_cache", false),
@@ -143,6 +147,13 @@ class MainActivity : ComponentActivity() {
                     BrowserLoadingIndicator.entries.firstOrNull { it.name == saved }
                 } ?: BrowserLoadingIndicator.Timeout,
                 refererFix = preferences.getBoolean("pixiv_referer_fix", false),
+                historyMode = preferences.getString("browser_history_mode", null).let { saved ->
+                    BrowserHistoryMode.entries.firstOrNull { it.name == saved }
+                } ?: browserDefaults.historyMode,
+                historyCount = preferences.getInt("browser_history_count", browserDefaults.historyCount)
+                    .takeIf { it > 0 } ?: browserDefaults.historyCount,
+                historyLimitMb = preferences.getInt("browser_history_limit_mb", browserDefaults.historyLimitMb)
+                    .takeIf { it in BrowserSettings.historyLimits } ?: browserDefaults.historyLimitMb,
             ),
         )
         SystemUtil.AppLocales.migrate(this)
@@ -269,6 +280,7 @@ class MainActivity : ComponentActivity() {
                             launchCount = launchCount,
                             rootAvailable = rootAvailable,
                             browserSettings = browserSettings,
+                            browserHistoryState = browserHistoryState,
                             highQualitySave = highQualitySave,
                             sharedPixivPid = pendingSharedPixivPid,
                             onSharedPixivLookupConsumed = { pendingSharedPixivPid = null },
@@ -322,6 +334,9 @@ class MainActivity : ComponentActivity() {
                                     putBoolean("browser_disable_cache", it.disableCache)
                                     putString("browser_user_agent_preset", it.userAgent.name)
                                     putString("browser_loading_indicator", it.loadingIndicator.name)
+                                    putString("browser_history_mode", it.historyMode.name)
+                                    putInt("browser_history_count", it.historyCount)
+                                    putInt("browser_history_limit_mb", it.historyLimitMb)
                                     putBoolean("pixiv_referer_fix", it.refererFix)
                                 }
                             },

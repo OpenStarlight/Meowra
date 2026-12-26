@@ -48,7 +48,13 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import cn.starlight.meowra.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -62,7 +68,21 @@ internal data class BrowserSettings(
     val loadingIndicator: BrowserLoadingIndicator = BrowserLoadingIndicator.Timeout,
     val refererFix: Boolean = false,
     val operationGestures: Boolean = false,
-)
+    val historyMode: BrowserHistoryMode = BrowserHistoryMode.Auto,
+    val historyCount: Int = 5,
+    val historyLimitMb: Int = 512,
+) {
+    companion object {
+        val historyLimits = listOf(64, 128, 256, 512, 1024, 2048, 4096, 0)
+    }
+}
+
+internal enum class BrowserHistoryMode(val label: Int) {
+    Off(R.string.browser_history_off),
+    Auto(R.string.browser_history_auto),
+    Links(R.string.browser_history_links),
+    Images(R.string.browser_history_images),
+}
 
 internal enum class BrowserLoadingIndicator(val label: Int) {
     Off(R.string.browser_loading_indicator_off),
@@ -540,6 +560,8 @@ internal class BrowserPage(
     testMode: Boolean = false,
     private val pixiv: Boolean = false,
     initialUrl: String? = null,
+    val recording: BrowserHistoryRecording.Page? = null,
+    val savedImage: BrowserHistoryImage? = null,
     onRendererGone: (BrowserPage) -> Unit,
 ) {
     var initialUrl = initialUrl
@@ -564,7 +586,8 @@ internal class BrowserPage(
     private var arrivalCover: ColorDrawable? = null
     private val closed = AtomicBoolean(false)
     @Volatile private var pageRequest: BrowserPageRequest? = null
-    private val bypassCache = testMode || settings.disableCache
+    private var historyCapture: Job? = null
+    val bypassCache = testMode || settings.disableCache || savedImage != null
     private val refererFix = settings.refererFix || pixiv
     private var loadingWithReferer = false
     private var navigationUrl: String? = null
@@ -588,7 +611,7 @@ internal class BrowserPage(
     val isClosed get() = closed.get()
 
     init {
-        if (initialUrl == null) webView.value
+        if (initialUrl == null) webView.value else recording?.resolvedLink(initialUrl)
     }
 
     @MainThread
@@ -604,8 +627,8 @@ internal class BrowserPage(
     ) {
         @SuppressWarnings("all")
         view.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
+            javaScriptEnabled = savedImage == null
+            domStorageEnabled = savedImage == null
             useWideViewPort = true
             loadWithOverviewMode = true
             setSupportZoom(true)
@@ -650,11 +673,22 @@ internal class BrowserPage(
         }
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (savedImage != null) {
+                    val headers = mapOf("Cache-Control" to "no-store")
+                    if (!closed.get() && request.isForMainFrame && request.method == "GET" &&
+                        request.url.toString().substringBefore('#') == initialUrl?.substringBefore('#')
+                    ) {
+                        runCatching { savedImage.open() }.getOrNull()?.let { stream ->
+                            return WebResourceResponse(savedImage.mime, null, 200, "OK", headers, stream)
+                        }
+                    }
+                    return WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, "".byteInputStream())
+                }
                 if (!request.isForMainFrame || request.method != "GET") return null
                 val load = pageRequest ?: return null
                 val address = request.url.toString()
                 val response = load.interceptMainGet(
-                    context, address, request.requestHeaders, userAgent, bypassCache, refererFix, BrowserFeatures.cookies,
+                    context, address, request.requestHeaders, userAgent, bypassCache, refererFix, BrowserFeatures.cookies, recording,
                     onImageRead = {
                         // WebView 可能补上末尾斜杠或去掉片段，保留实际请求的地址用于核对
                         BrowserFeatures.main.post {
@@ -683,6 +717,8 @@ internal class BrowserPage(
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 if (closed.get()) return
+                historyCapture?.cancel()
+                historyCapture = null
                 loadFinished = false
                 loadFailed = false
                 if (!observesNavigation) {
@@ -715,6 +751,15 @@ internal class BrowserPage(
                 finishLegacyWait(url)
                 if (!closed.get() && url == view.url) {
                     loadFinished = true
+                    if (recording != null && savedImage == null && !loadFailed && pageRequest?.canRecord(url) != false) {
+                        val history = view.copyBackForwardList()
+                        val index = history.currentIndex.coerceAtLeast(0)
+                        if (index !in discardedHistory) {
+                            recording.committed(index, url, history.size.coerceAtLeast(1))?.let { entry ->
+                                captureHistoryImage(entry, url)
+                            }
+                        }
+                    }
                     if (testMode) view.evaluateJavascript(
                         """
                         (function () {
@@ -771,7 +816,7 @@ internal class BrowserPage(
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val blocked = (testMode && request.isForMainFrame && !request.isRedirect) ||
+                val blocked = savedImage != null || (testMode && request.isForMainFrame && !request.isRedirect) ||
                     request.url.scheme?.lowercase() !in listOf("https", "http", "about", "data", "blob")
                 if (!blocked && !closed.get() && refererFix && !loadingWithReferer &&
                     request.isForMainFrame && request.isRedirect && request.method == "GET"
@@ -807,10 +852,35 @@ internal class BrowserPage(
         }
     }
 
+    private fun captureHistoryImage(entry: BrowserHistoryRecording.Entry, url: String) {
+        val target = recording ?: return
+        if (historyCapture?.isActive == true) return
+        val current = navigation
+        historyCapture = CoroutineScope(Dispatchers.Main.immediate).launch {
+            // 网页内嵌的图片沿用普通保存逻辑，只读取当前 WebView，绝不补发请求
+            val image = view.captureBrowserImage(view.context.cacheDir, false, refererFix, {}, {}) {
+                !closed.get() && navigation == current && view.url == url
+            } ?: return@launch
+            try {
+                withContext(Dispatchers.IO) { target.save(entry, image) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+            } finally {
+                image.file.delete()
+            }
+        }
+    }
+
+    fun reloadSavedPage() {
+        if (closed.get()) return
+        initialUrl?.let { loadIntoView(view, BrowserPageRequest(it, SystemClock.elapsedRealtime())) }
+    }
+
     @MainThread
     fun loadInitial(url: String, awaitingSince: Long = SystemClock.elapsedRealtime()) {
         if (closed.get() || initialUrl != null) return
         initialUrl = url
+        recording?.resolvedLink(url)
         loadIntoView(view, BrowserPageRequest(url, awaitingSince))
     }
 
@@ -884,6 +954,7 @@ internal class BrowserPage(
         val destination = visible.firstOrNull { it > current } ?: visible.lastOrNull { it < current } ?: return false
         if (!view.canGoBackOrForward(destination - current)) return false
         discardedHistory[current] = history.getItemAtIndex(current)?.url
+        recording?.discard(current)
         view.goBackOrForward(destination - current)
         updateHistory()
         return true
@@ -988,15 +1059,18 @@ internal class BrowserPage(
         val request = navigation
         val url = view.url ?: return null
         val host = view.parent as? BrowserHost ?: return null
-        return view.captureBrowserImage(view.context.cacheDir, highQualitySave, refererFix, onDownloadProgress, onDownloadFinished, pixivOriginal) {
+        val current = {
             hasVisibleContent && navigation == request && view.url == url &&
                 view.isAttachedToWindow && host.activePage === view && isSelected()
         }
+        if (savedImage != null) return if (current()) savedImage.copyForGallery(view.context.cacheDir, current) else null
+        return view.captureBrowserImage(view.context.cacheDir, highQualitySave, refererFix, onDownloadProgress, onDownloadFinished, pixivOriginal, current)
     }
 
     @MainThread
     fun close(rendererGone: Boolean = false) {
         if (!closed.compareAndSet(false, true)) return
+        historyCapture?.cancel()
         loadFinished = true
         pageRequest?.cancel()
         pageRequest = null

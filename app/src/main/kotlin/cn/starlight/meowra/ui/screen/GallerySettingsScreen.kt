@@ -132,14 +132,14 @@ internal fun GallerySettingsContent(
 
     SettingGroup {
         SettingRow(
-            R.string.gallery_settings_mask_sensitive, 0, 5,
+            R.string.gallery_settings_mask_sensitive, 0, 4,
             icon = MiuixIcons.Symbol.Prohibit,
             summary = stringResource(R.string.gallery_settings_mask_sensitive_summary),
             checked = settings.maskSensitiveContent,
             onCheckedChange = { onSettingsChange(settings.copy(maskSensitiveContent = it)) },
         )
         SettingRow(
-            R.string.gallery_check_duplicates_on_save, 1, 5,
+            R.string.gallery_check_duplicates_on_save, 1, 4,
             icon = MiuixIcons.Symbol.Copy,
             summary = stringResource(R.string.gallery_check_duplicates_on_save_summary),
             checked = settings.checkDuplicatesOnSave,
@@ -152,7 +152,7 @@ internal fun GallerySettingsContent(
                 else stringResource(R.string.gallery_video_speed_value, speed.toString().removeSuffix(".0"))
             },
             selected = GallerySettings.longPressSpeeds.indexOf(settings.longPressSpeed),
-            index = 2, count = 5, glassBackdrop = glassBackdrop, icon = MiuixIcons.Symbol.PlaybackSpeed,
+            index = 2, count = 4, glassBackdrop = glassBackdrop, icon = MiuixIcons.Symbol.PlaybackSpeed,
             summary = stringResource(R.string.gallery_video_long_press_speed_summary),
         ) { index -> onSettingsChange(settings.copy(longPressSpeed = GallerySettings.longPressSpeeds[index])) }
         SettingCombo(
@@ -160,7 +160,7 @@ internal fun GallerySettingsContent(
             if (hiddenStorage) listOf(stringResource(R.string.gallery_hidden_storage_location))
             else listOf(stringResource(R.string.gallery_storage_app), stringResource(R.string.gallery_storage_shared)),
             selected = if (!hiddenStorage && gallery.storageLocation == GalleryStorageLocation.Storage) 1 else 0,
-            index = 3, count = 5, glassBackdrop = glassBackdrop,
+            index = 3, count = 4, glassBackdrop = glassBackdrop,
             icon = MiuixIcons.Symbol.AppData,
             enabled = storageActionsEnabled,
             summary = stringResource(when {
@@ -171,19 +171,6 @@ internal fun GallerySettingsContent(
         ) { index ->
             requestStorageAction(if (index == GalleryStorageLocation.App.ordinal) GalleryStorageAction.UseApp else GalleryStorageAction.UseStorage)
         }
-        SettingRow(
-            R.string.gallery_content_protection, 4, 5,
-            icon = MiuixIcons.Symbol.PrivacySecurity,
-            summary = stringResource(R.string.gallery_content_protection_summary),
-            onClick = onOpenContentProtection,
-            trailing = {
-                val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-                Symbol(
-                    MiuixIcons.Symbol.Next, null, Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
-                    tint = LocalMeowraStyle.current.secondaryText,
-                )
-            },
-        )
     }
     SettingGroup {
         SettingRow(
@@ -205,12 +192,25 @@ internal fun GallerySettingsContent(
         SettingCombo(
             R.string.gallery_private_album_auth_timeout,
             PrivateAlbumAuthTimeout.entries.map { stringResource(it.label) },
-            privateAlbumAuthTimeout.ordinal, 0, 1, glassBackdrop,
+            privateAlbumAuthTimeout.ordinal, 0, 2, glassBackdrop,
             icon = MiuixIcons.Symbol.Timer,
             summary = stringResource(R.string.gallery_private_album_auth_timeout_summary),
         ) { index ->
             onPrivateAlbumAuthTimeoutChange(PrivateAlbumAuthTimeout.entries[index])
         }
+        SettingRow(
+            R.string.gallery_content_protection, 1, 2,
+            icon = MiuixIcons.Symbol.PrivacySecurity,
+            summary = stringResource(R.string.gallery_content_protection_summary),
+            onClick = onOpenContentProtection,
+            trailing = {
+                val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                Symbol(
+                    MiuixIcons.Symbol.Next, null, Modifier.size(16.dp).graphicsLayer { if (isRtl) scaleX = -1f },
+                    tint = LocalMeowraStyle.current.secondaryText,
+                )
+            },
+        )
     }
 }
 

@@ -45,18 +45,6 @@ internal object RootGalleryFiles {
         ).use { it.finish() }
     }
 
-    fun exists(file: File): Boolean = RootCommand("check file", fileScript(file, $$"""
-        if check_file "$file"; then printf 1; else printf 0; fi
-        """.trimIndent())).use { command ->
-        val answer = command.input.read()
-        val end = command.input.read()
-        command.finish()
-        if (end != -1 || (answer != '1'.code && answer != '0'.code)) throw IOException()
-        answer == '1'.code
-    }
-
-    fun isFile(file: File): Boolean = exists(file)
-
     fun existingFiles(files: Collection<File>): Set<File> = inspectFiles(files, hash = false).keys
 
     fun checksums(files: Collection<File>): Map<File, String> = inspectFiles(files, hash = true)

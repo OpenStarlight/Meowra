@@ -3,6 +3,7 @@
 package cn.starlight.meowra.ui.screen
 
 import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,10 +29,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -45,12 +50,14 @@ import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.GalleryAlbum
 import cn.starlight.meowra.ui.GalleryDuplicateCheck
+import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.GalleryAlbumCover
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.ui.widget.postcardBorder
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassCardDefaults
@@ -71,6 +78,7 @@ internal fun GalleryDuplicateDialog(request: GalleryDuplicateCheck.Request, movi
         title = stringResource(R.string.gallery_duplicate_save_title),
         onDismiss = { request.keepDuplicates.cancel() },
         confirmLabel = stringResource(when {
+            batch && moving -> R.string.gallery_duplicate_move_all
             batch -> R.string.gallery_duplicate_import_all
             moving -> R.string.gallery_duplicate_move_anyway
             else -> R.string.gallery_duplicate_save_anyway
@@ -80,12 +88,68 @@ internal fun GalleryDuplicateDialog(request: GalleryDuplicateCheck.Request, movi
         onExtraAction = { request.keepDuplicates.complete(false) },
     ) {
         val message = when {
-            batch -> pluralStringResource(R.plurals.gallery_duplicate_import_message, request.duplicates, request.duplicates)
+            batch -> pluralStringResource(
+                if (moving) R.plurals.gallery_duplicate_move_batch_message else R.plurals.gallery_duplicate_import_message,
+                request.duplicates, request.duplicates,
+            )
             moving -> stringResource(R.string.gallery_duplicate_move_message)
             else -> stringResource(R.string.gallery_duplicate_save_message)
         }
         Text(message, color = style.text, style = style.body)
     }
+}
+
+@Composable
+internal fun GalleryMoveDialog(
+    store: GalleryStore,
+    albumId: String,
+    images: List<GalleryImage>,
+    authorizeAlbum: (GalleryAlbum, () -> Unit) -> Unit,
+    canUseAlbum: () -> Boolean,
+    onDismiss: () -> Unit,
+    onMoved: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var destinationId by rememberSaveable(albumId) { mutableStateOf<String?>(null) }
+    var moving by remember { mutableStateOf(false) }
+    val check = rememberGalleryDuplicateCheck(moving = true)
+    if (check?.pending == null) GalleryDestinationDialog(
+        store = store,
+        authorizeAlbum = authorizeAlbum,
+        selectedId = destinationId,
+        onSelectionChange = { destinationId = it },
+        onDismiss = { if (!moving) onDismiss() },
+        excludedAlbumId = albumId,
+        confirmLabel = if (moving) R.string.gallery_images_moving else R.string.gallery_image_move,
+        enabled = !moving,
+        onSelect = { album ->
+            if (moving || !canUseAlbum()) return@GalleryDestinationDialog
+            moving = true
+            scope.launch {
+                try {
+                    val result = store.moveImages(albumId, images, album, check)
+                    if (result == null) {
+                        Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
+                    val message = when {
+                        result.cleanupPending -> context.getString(R.string.gallery_album_cleanup_pending)
+                        result.skipped > 0 -> context.getString(
+                            R.string.gallery_images_move_partial, result.transferred, images.size, album.name,
+                        )
+                        images.size > 1 -> context.getString(R.string.gallery_images_moved, result.transferred, album.name)
+                        else -> context.getString(R.string.gallery_image_moved, album.name)
+                    }
+                    Toast.makeText(context, message, if (result.cleanupPending) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                    onMoved()
+                } finally {
+                    moving = false
+                }
+            }
+        },
+    )
 }
 
 @Composable

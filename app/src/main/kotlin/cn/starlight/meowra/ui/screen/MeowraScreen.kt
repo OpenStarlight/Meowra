@@ -1757,6 +1757,7 @@ internal fun MeowraScreen(
                         showBackground = hasArtwork, artworkBackdrop = artworkBackdrop,
                         active = stack.lastOrNull() == route,
                         duplicateSearch = route.duplicateSearch,
+                        authorizeAlbum = ::authorizeAlbum,
                         onFindDuplicates = {
                             if (stack.lastOrNull() == route) {
                                 val results = GalleryAlbumRoute(album.id, GalleryDuplicateSearch())

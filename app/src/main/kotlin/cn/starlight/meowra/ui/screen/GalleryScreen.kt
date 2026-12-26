@@ -76,7 +76,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -130,6 +129,7 @@ import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.GalleryAlbumCover
 import cn.starlight.meowra.ui.widget.GalleryDetailTopBar
+import cn.starlight.meowra.ui.widget.GalleryExportProgressDialog
 import cn.starlight.meowra.ui.widget.GalleryImageAction
 import cn.starlight.meowra.ui.widget.GalleryPhoto
 import cn.starlight.meowra.ui.widget.GalleryPhotoBadge
@@ -154,6 +154,9 @@ import cn.starlight.meowra.ui.widget.topBarBlur
 import cn.starlight.meowra.ui.widget.withPostcardTint
 import cn.starlight.meowra.util.decodeImageBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
@@ -181,6 +184,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Image
 import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.MoveFile
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.symbol.Symbol
@@ -347,6 +351,7 @@ internal fun GalleryAlbumScreen(
     active: Boolean,
     duplicateSearch: GalleryDuplicateSearch?,
     onFindDuplicates: () -> Unit,
+    authorizeAlbum: (GalleryAlbum, () -> Unit) -> Unit,
     authorizeOperation: (() -> Unit) -> Unit,
     canUseAlbum: () -> Boolean,
     authorizeReorder: suspend () -> Boolean,
@@ -383,8 +388,10 @@ internal fun GalleryAlbumScreen(
     val filtering = !settingCover && photoQuery.isNotEmpty()
     var confirmDelete by remember(album.id) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var pendingMove by remember(album.id) { mutableStateOf<List<GalleryImage>?>(null) }
     var importing by remember { mutableStateOf(false) }
-    var exporting by remember(album.id) { mutableStateOf(false) }
+    var exportJob by remember(album.id) { mutableStateOf<Job?>(null) }
+    val exportProgress = remember(album.id) { MutableStateFlow(0 to 0) }
     var importMenuOpen by remember { mutableStateOf(false) }
     var importMenuAnchor by remember { mutableStateOf(Rect.Zero) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -397,16 +404,17 @@ internal fun GalleryAlbumScreen(
         remember(artworkBackdrop, contentBackdrop) { LayeredBackdrop(artworkBackdrop, contentBackdrop) }
     } else contentBackdrop ?: artworkBackdrop
     val exportDirectory = rememberLauncherForActivityResult(OpenDocumentTree()) { directory ->
-        if (directory != null && !exporting && canUseAlbum()) {
-            exporting = true
-            Toast.makeText(context, R.string.gallery_album_exporting, Toast.LENGTH_SHORT).show()
-            scope.launch {
-                try {
-                    val exported = store.exportAlbumZip(album.id, directory)
-                    Toast.makeText(context, if (exported) R.string.gallery_album_exported else R.string.gallery_album_export_failed, Toast.LENGTH_SHORT).show()
-                } finally {
-                    exporting = false
+        if (directory != null && canUseAlbum()) scope.launch {
+            if (exportJob != null) return@launch
+            exportProgress.value = 0 to album.images.size
+            exportJob = coroutineContext.job
+            try {
+                val exported = store.exportAlbumZip(album.id, directory) { completed, total ->
+                    exportProgress.value = completed to total
                 }
+                Toast.makeText(context, if (exported) R.string.gallery_album_exported else R.string.gallery_album_export_failed, Toast.LENGTH_SHORT).show()
+            } finally {
+                exportJob = null
             }
         }
     }
@@ -414,7 +422,7 @@ internal fun GalleryAlbumScreen(
         add(R.string.gallery_edit_photo)
         add(R.string.gallery_find_duplicates)
         add(R.string.gallery_set_cover)
-        if (album.images.isNotEmpty() && !exporting) add(R.string.gallery_album_export)
+        if (album.images.isNotEmpty() && exportJob == null) add(R.string.gallery_album_export)
         add(R.string.gallery_image_delete)
     }
     val chooseMenuItem: (Int) -> Unit = { item ->
@@ -463,7 +471,6 @@ internal fun GalleryAlbumScreen(
         else -> remember(photoGroups) { photoGroups.asSequence().flatten().associateBy { it.id } }
     }
     val selectedIds = remember(selection, visibleById) { selection.filterTo(mutableSetOf()) { it in visibleById } }
-    val selectedPhoto = selectedIds.singleOrNull()?.let(visibleById::get)
     val contextPhoto = if (selecting || settingCover) null else contextPhotoId?.let(visibleById::get)
     val pictureGlassMenu = if (glass) remember(contextPhoto?.id) { GalleryPictureGlassMenu() } else null
     val longPressPhoto: (String) -> Unit = { id ->
@@ -772,34 +779,28 @@ internal fun GalleryAlbumScreen(
             ) { header() }
         }
         GalleryToolbarTransition(
-            selecting to (if (selecting) selectedPhoto else contextPhoto),
+            selecting to contextPhoto,
             Modifier.align(Alignment.BottomCenter).windowInsetsPadding(albumInsets.only(WindowInsetsSides.Horizontal)),
             contentKey = { (multiSelect, photo) -> if (multiSelect) true else photo?.id },
         ) { (multiSelect, photo) ->
             if (multiSelect) {
-                val toolbar: @Composable (Boolean, () -> Unit) -> Unit = { canEdit, onEdit ->
-                    GalleryContextToolbar(Modifier.padding(bottom = toolbarBottomPadding), compact = true, backdrop = controlsBackdrop) {
-                        GalleryImageAction(
-                            GalleryPictureAction(MiuixIcons.Symbol.Edit, R.string.gallery_edit_photo, onClick = onEdit),
-                            active && selecting && canEdit && !deleting,
-                        )
-                        GalleryImageAction(
-                            GalleryPictureAction(MiuixIcons.Symbol.Delete, R.string.gallery_image_delete) {
-                                authorizeOperation { confirmDelete = true }
-                            },
-                            active && selecting && selectedIds.isNotEmpty() && !deleting,
-                        )
-                    }
+                val enabled = active && selecting && selectedIds.isNotEmpty() && !deleting && pendingMove == null
+                GalleryContextToolbar(Modifier.padding(bottom = toolbarBottomPadding), compact = true, backdrop = controlsBackdrop) {
+                    GalleryImageAction(
+                        GalleryPictureAction(MiuixIcons.Symbol.MoveFile, R.string.gallery_image_move) {
+                            authorizeOperation {
+                                pendingMove = photoGroups.asSequence().flatten().filter { it.id in selectedIds }.toList()
+                            }
+                        },
+                        enabled && !importing,
+                    )
+                    GalleryImageAction(
+                        GalleryPictureAction(MiuixIcons.Symbol.Delete, R.string.gallery_image_delete) {
+                            authorizeOperation { confirmDelete = true }
+                        },
+                        enabled,
+                    )
                 }
-                if (photo != null) {
-                    key(photo.id) {
-                        GalleryPictureActions(store, album.id, photo, onDeleted = closeActions,
-                            authorizeOperation = authorizeOperation, canUseAlbum = canUseAlbum,
-                        ) { actions, enabled ->
-                            toolbar(enabled, actions.first { it.label == R.string.gallery_image_rename }.onClick)
-                        }
-                    }
-                } else toolbar(false) {}
             } else if (photo != null) {
                 GalleryPictureActions(store, album.id, photo, onDeleted = {
                     if (contextPhotoId == photo.id) closeActions()
@@ -861,9 +862,18 @@ internal fun GalleryAlbumScreen(
             )
         }
     }
+    if (active) exportJob?.let { job ->
+        GalleryExportProgressDialog(exportProgress) { job.cancel() }
+    }
     if (active && confirmDeleteAlbum) {
         GalleryAlbumDeleteDialog(store, album, onDismiss = { confirmDeleteAlbum = false }, onDeleted = onBack,
             authorizeOperation = { action -> if (canUseAlbum()) action() },
+        )
+    }
+    pendingMove?.let { images ->
+        GalleryMoveDialog(
+            store, album.id, images, authorizeAlbum, canUseAlbum,
+            onDismiss = { pendingMove = null }, onMoved = closeActions,
         )
     }
     if (confirmDelete) {

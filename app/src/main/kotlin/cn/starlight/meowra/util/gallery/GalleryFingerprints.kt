@@ -2,47 +2,115 @@ package cn.starlight.meowra.util.gallery
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.WeakHashMap
 import kotlin.coroutines.CoroutineContext
+
+internal class GallerySizeIndex<T>(private val file: (T) -> File) {
+    private val lengths = WeakHashMap<File, Long>()
+    private var groups = hashMapOf<Long?, MutableList<T>>()
+    var images: List<T>? = null
+        private set
+
+    fun knownSize(file: File): Long? = lengths[file]?.takeIf { it > 0 }
+
+    fun remember(file: File, size: Long) {
+        val previous = lengths.put(file, size)
+        if (previous != size && (previous != null || null in groups)) reset()
+    }
+
+    fun refresh(file: File, encrypted: Boolean = false) {
+        if (!encrypted && file in lengths) {
+            remember(file, file.length())
+        } else {
+            lengths.remove(file)
+            reset()
+        }
+    }
+
+    fun reset(clearLengths: Boolean = false) {
+        images = null
+        // 读取待移入的图片可能补全大小，当前查重仍要用原来的目标相册索引
+        groups = hashMapOf()
+        if (clearLengths) lengths.clear()
+    }
+
+    fun index(source: List<T>, caller: CoroutineContext, readFileSize: Boolean = true): Map<Long?, List<T>> {
+        if (images !== source) {
+            reset()
+            source.groupByTo(groups) {
+                caller.ensureActive()
+                val path = file(it)
+                // 私密和隐蔽图片只用实际读写过的明文长度，未知大小的仍需比对
+                if (readFileSize) lengths.getOrPut(path) { path.length() } else lengths[path]
+            }
+            images = source
+        }
+        return groups
+    }
+
+    // 连续保存只补入本次写入的图片，其他修改按新的相册列表重建
+    fun append(previous: List<T>, current: List<T>, added: List<T>) {
+        if (images !== previous) return
+        for (item in added) {
+            val size = lengths[file(item)] ?: return reset()
+            groups.getOrPut(size) { mutableListOf() }.add(item)
+        }
+        images = current
+    }
+}
 
 internal class GalleryFingerprints(val caller: CoroutineContext) {
     data class Fingerprint(val size: Long, val sha256: String)
     data class Match<T>(val available: List<T>, val duplicates: Set<T>)
 
-    private val buffer = ByteArray(64 * 1024)
-    private val digest = MessageDigest.getInstance("SHA-256")
+    private val buffer by lazy(LazyThreadSafetyMode.NONE) { ByteArray(64 * 1024) }
+    private val digest by lazy(LazyThreadSafetyMode.NONE) { MessageDigest.getInstance("SHA-256") }
 
     fun <T> match(
-        items: List<T>, albumSizes: Collection<Long>?, size: (T) -> Long?, open: (T) -> InputStream?,
+        items: List<T>, albumSizes: Collection<Long?>?, size: (T) -> Long?,
+        readIncoming: GalleryFingerprints.(List<T>) -> Map<T, Fingerprint>,
         existing: (Set<Fingerprint>) -> Collection<Fingerprint>,
     ): Match<T> {
         val candidates = albumSizes?.let { sizes ->
+            if (null in sizes) return@let items
+            if (items.size == 1) {
+                val length = size(items.first()) ?: return@let items
+                if (length !in sizes) return Match(items, emptySet())
+                return@let items
+            }
             val lengths = items.associateWith { size(it) ?: return@let items }
-            val seen = sizes.toHashSet()
-            val shared = lengths.values.filterTo(hashSetOf()) { !seen.add(it) }
+            val seen = hashSetOf<Long>()
+            val shared = lengths.values.filterTo(hashSetOf()) { it in sizes || !seen.add(it) }
             items.filter { lengths.getValue(it) in shared }
         } ?: items
         if (candidates.isEmpty()) return Match(items, emptySet())
 
-        val incoming = linkedMapOf<T, Fingerprint>()
-        val unreadable = hashSetOf<T>()
-        for (item in candidates) {
+        val incoming = readIncoming(candidates)
+        val available = if (incoming.size == candidates.size) items else {
+            val unreadable = candidates.filterTo(hashSetOf()) { it !in incoming }
+            items.filterNot { it in unreadable }
+        }
+        if (incoming.isEmpty()) return Match(available, emptySet())
+        val seen = existing(incoming.values.toSet()).toHashSet()
+        val duplicates = candidates.filterTo(hashSetOf()) { item -> incoming[item]?.let { !seen.add(it) } == true }
+        return Match(available, duplicates)
+    }
+
+    fun <T> readImages(items: List<T>, open: (T) -> InputStream?): Map<T, Fingerprint> = buildMap {
+        for (item in items) {
             caller.ensureActive()
             try {
-                incoming[item] = open(item)?.use(::read) ?: throw IOException()
+                open(item)?.use(::read)?.let { put(item, it) }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                unreadable.add(item)
+                continue
             }
         }
-        val available = if (unreadable.isEmpty()) items else items.filterNot { it in unreadable }
-        if (incoming.isEmpty()) return Match(available, emptySet())
-        val seen = existing(incoming.values.toSet()).toHashSet()
-        val duplicates = incoming.keys.filterTo(hashSetOf()) { !seen.add(incoming.getValue(it)) }
-        return Match(available, duplicates)
     }
 
     fun read(input: InputStream): Fingerprint {

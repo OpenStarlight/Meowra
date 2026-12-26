@@ -65,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.GalleryAlbum
-import cn.starlight.meowra.ui.GalleryAlbumChangeResult
 import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.LocalMeowraStyle
@@ -376,43 +375,13 @@ internal fun GalleryPictureActions(
                 authorizeOperation { deleting = true }
             },
         ),
-        !working && pendingSaveId == null,
+        !working && pendingSaveId == null && !choosingDestination,
     )
 
     if (choosingDestination && onMoved != null && authorizeAlbum != null) {
-        var destinationId by rememberSaveable(image.id) { mutableStateOf<String?>(null) }
-        val moveScope = rememberCoroutineScope()
-        val duplicateCheck = rememberGalleryDuplicateCheck(moving = true)
-        if (duplicateCheck?.pending == null) GalleryDestinationDialog(
-            store = store,
-            authorizeAlbum = authorizeAlbum,
-            selectedId = destinationId,
-            onSelectionChange = { destinationId = it },
-            onDismiss = { if (!working) choosingDestination = false },
-            excludedAlbumId = albumId,
-            confirmLabel = R.string.gallery_image_move,
-            enabled = !working,
-            onSelect = { album ->
-                if (choosingDestination && !working && canUseAlbum()) {
-                    working = true
-                    moveScope.launch {
-                        try {
-                            val result = store.moveImage(albumId, image, album, duplicateCheck)
-                            if (result != GalleryAlbumChangeResult.Failed) {
-                                choosingDestination = false
-                                if (result == GalleryAlbumChangeResult.CleanupPending) {
-                                    Toast.makeText(context, R.string.gallery_album_cleanup_pending, Toast.LENGTH_LONG).show()
-                                } else {
-                                    Toast.makeText(context, context.getString(R.string.gallery_image_moved, album.name), Toast.LENGTH_SHORT).show()
-                                }
-                                onMoved()
-                            } else failed()
-                        } finally {
-                            working = false
-                        }
-                    }
-                }
-            },
+        GalleryMoveDialog(
+            store, albumId, listOf(image), authorizeAlbum, canUseAlbum,
+            onDismiss = { choosingDestination = false }, onMoved = onMoved,
         )
     }
     if (renaming) {

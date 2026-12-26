@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.FileObserver
 import android.provider.DocumentsContract
@@ -27,6 +28,7 @@ import cn.starlight.meowra.util.gallery.GallerySizeIndex
 import cn.starlight.meowra.util.gallery.GalleryThumbnailCache
 import cn.starlight.meowra.util.gallery.GalleryZip
 import cn.starlight.meowra.util.gallery.RootGalleryFiles
+import cn.starlight.meowra.util.gallery.videoDuration
 import cn.starlight.meowra.util.decodeImageBitmap
 import cn.starlight.meowra.util.openGalleryFile
 import cn.starlight.meowra.util.openGalleryImage
@@ -93,7 +95,9 @@ internal data class GalleryImage(
     val pinned: Boolean,
     val savedAtMillis: Long,
     val sensitive: Boolean = false,
+    val durationMillis: Long = 0L,
 ) {
+    val isVideo = mime.startsWith("video/", ignoreCase = true)
     val encrypted = file.extension == GalleryEncryption.extension
     val plainSize: Long? get() = if (encrypted || RootGalleryFiles.contains(file)) null else file.length().takeIf { it > 0 }
     val originalExtension: String get() = if (encrypted) {
@@ -308,29 +312,42 @@ internal class GalleryStore(context: Context) {
         true
     }
 
-    suspend fun importImages(album: GalleryAlbum, uris: List<Uri>, check: GalleryDuplicateCheck?): Int = withContext(Dispatchers.IO) {
-        data class Photo(val uri: Uri, val name: String, val size: Long?)
-        val photos = uris.distinct().map { uri ->
+    suspend fun importMedia(album: GalleryAlbum, uris: List<Uri>, check: GalleryDuplicateCheck?): Int = withContext(Dispatchers.IO) {
+        data class Item(val uri: Uri, val name: String, val mime: String, val size: Long?, val duration: Long)
+        val items = uris.distinct().mapNotNull { uri ->
             currentCoroutineContext().ensureActive()
+            val declared = runCatching { resolver.getType(uri) }.getOrNull()?.substringBefore(';')?.trim()?.lowercase()
             var name = uri.lastPathSegment.orEmpty().substringAfterLast('/')
             var size: Long? = null
+            var duration = 0L
             runCatching {
-                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                val columns = if (declared?.startsWith("video/") == true) null else arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+                resolver.query(uri, columns, null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) {
                         val title = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         val bytes = cursor.getColumnIndex(OpenableColumns.SIZE)
                         if (title >= 0) name = cursor.getString(title) ?: name
                         if (bytes >= 0 && !cursor.isNull(bytes)) size = cursor.getLong(bytes).takeIf { it > 0 }
+                        if (columns == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val time = cursor.getColumnIndex(MediaStore.MediaColumns.DURATION)
+                            if (time >= 0 && !cursor.isNull(time)) duration = cursor.getLong(time)
+                        }
                     }
                 }
             }
-            Photo(uri, name, size)
+            val mime = declared?.takeIf { (it.startsWith("image/") || it.startsWith("video/")) && !it.endsWith("/*") }
+                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+                    ?.takeIf { it.startsWith("image/") || it.startsWith("video/") } ?: return@mapNotNull null
+            Item(uri, name, mime, size, duration)
         }
-        checkedWrite(album, photos, check, 0, Photo::size, { readImages(it) { photo -> resolver.openInputStream(photo.uri) } }) { selected ->
+        checkedWrite(
+            album, items, check, 0, Item::size, { readImages(it) { item -> resolver.openInputStream(item.uri) } },
+            includeVideos = items.any { it.mime.startsWith("video/") },
+        ) { selected ->
             appendImages(album.id) { encrypted ->
-                for (photo in selected) {
+                for (item in selected) {
                     try {
-                        copyImage(photo.name, resolver.getType(photo.uri), encrypted) { resolver.openInputStream(photo.uri) }?.let { add(it) }
+                        add(copyMedia(item.name, item.mime, encrypted, item.duration) { resolver.openInputStream(item.uri) })
                     } catch (exception: CancellationException) {
                         throw exception
                     } catch (_: Exception) {}
@@ -339,18 +356,23 @@ internal class GalleryStore(context: Context) {
         }
     }
 
-    suspend fun addImage(album: GalleryAlbum, source: File, name: String, mime: String, check: GalleryDuplicateCheck?): Boolean =
-        checkedWrite(album, listOf(source), check, false, File::length, { readImages(it, File::inputStream) }) {
-            appendImages(album.id) { encrypted -> copyImage(name, mime, encrypted) { source.inputStream() }?.let { add(it) } } == 1
+    suspend fun addImage(album: GalleryAlbum, source: File, name: String, mime: String, check: GalleryDuplicateCheck?): Boolean {
+        val type = mime.substringBefore(';').trim().lowercase()
+        if (!type.startsWith("image/") || type.endsWith("/*")) return false
+        return checkedWrite(album, listOf(source), check, false, File::length, { readImages(it, File::inputStream) }) {
+            appendImages(album.id) { encrypted -> add(copyMedia(name, type, encrypted) { source.inputStream() }) } == 1
         }
+    }
 
     private suspend fun <T, R> checkedWrite(
         album: GalleryAlbum, items: List<T>, check: GalleryDuplicateCheck?, failure: R,
-        size: (T) -> Long?, readIncoming: GalleryFingerprints.(List<T>) -> Map<T, Fingerprint>, write: (List<T>) -> R,
+        size: (T) -> Long?, readIncoming: GalleryFingerprints.(List<T>) -> Map<T, Fingerprint>,
+        includeVideos: Boolean = false, write: (List<T>) -> R,
     ): R {
         var selected = items
         var checked: GalleryAlbum? = null
         while (true) {
+            if (selected.isEmpty()) return failure
             var duplicates = emptySet<T>()
             val result = access(failure) {
                 val target = albums.find { it.id == album.id && it.isPrivate == album.isPrivate } ?: return@access failure
@@ -360,6 +382,7 @@ internal class GalleryStore(context: Context) {
                     val index = storage.sizes.index(
                         target.imagesInStorageOrder, caller,
                         readFileSize = !target.isPrivate && storageLocation != GalleryStorageLocation.Hidden,
+                        exclude = if (includeVideos) null else GalleryImage::isVideo,
                     )
                     val match = reader.match(selected, index.keys, size, readIncoming) { wanted ->
                         val sizes = wanted.mapTo(hashSetOf<Long?>(null)) { it.size }
@@ -439,7 +462,7 @@ internal class GalleryStore(context: Context) {
         try {
             val edited = access<GalleryImage?>(null) {
                 val album = albums.find { it.id == albumId && it.isPrivate == destination.isPrivate } ?: return@access null
-                val source = album.images.find { it.id == imageId } ?: return@access null
+                val source = album.images.find { it.id == imageId && !it.isVideo } ?: return@access null
                 val id = UUID.randomUUID().toString()
                 val file = if (check == null) newImageFile(imageDirectory, id, "png", album.isPrivate) else {
                     val protect = album.isPrivate || album.sensitive || source.sensitive || storageLocation == GalleryStorageLocation.Hidden
@@ -572,6 +595,7 @@ internal class GalleryStore(context: Context) {
             val hashes = fingerprints(candidates, this)
             candidates.associateWith { hashes[it.id] ?: throw IOException() }
         },
+        includeVideos = sourceImages.any { it.isVideo },
     ) { selected ->
         if (selected.isEmpty() || sourceAlbumId == destination.id) return@checkedWrite null
         val current = albums
@@ -1168,15 +1192,15 @@ internal class GalleryStore(context: Context) {
         return images.size
     }
 
-    private fun copyImage(name: String, mime: String?, encrypted: Boolean, open: () -> InputStream?): GalleryImage? {
+    private fun copyMedia(name: String, type: String, encrypted: Boolean, duration: Long = 0L, open: () -> InputStream?): GalleryImage {
         val map = MimeTypeMap.getSingleton()
         val originalExtension = name.substringAfterLast('.', "").lowercase()
         val originalMime = map.getMimeTypeFromExtension(originalExtension)
-        val type = mime?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.startsWith("image/") }
-            ?: originalMime?.takeIf { it.startsWith("image/") } ?: return null
-        val extension = (originalExtension.takeIf { it.isNotEmpty() && originalMime == type }
-            ?: map.getExtensionFromMimeType(type)?.lowercase() ?: type.substringAfter("image/"))
-            .takeIf { it != GalleryEncryption.extension && it.matches(Regex("[a-z0-9]{1,12}")) } ?: "img"
+        val extension = (originalExtension.takeIf {
+            originalMime == type || (type.startsWith("video/") && originalMime?.startsWith("video/") == true)
+        } ?: map.getExtensionFromMimeType(type)?.lowercase() ?: type.substringAfter('/').removePrefix("x-"))
+            .takeIf { it != GalleryEncryption.extension && it.matches(Regex("[a-z0-9]{1,12}")) }
+            ?: if (type.startsWith("video/")) "video" else "img"
 
         val id = UUID.randomUUID().toString()
         val cleanName = name.substringAfterLast('/').substringAfterLast('\\').filterNot { it.isISOControl() }.trim()
@@ -1189,7 +1213,8 @@ internal class GalleryStore(context: Context) {
             }
         }
         storage.sizes.remember(file, size)
-        return GalleryImage(id, imageName(cleanName.ifEmpty { id }, extension), type, file, false, System.currentTimeMillis())
+        val image = GalleryImage(id, imageName(cleanName.ifEmpty { id }, extension), type, file, false, System.currentTimeMillis())
+        return if (image.isVideo) image.copy(durationMillis = duration.takeIf { it > 0 } ?: image.videoDuration()) else image
     }
 
     private fun newImageFile(images: File, id: String, extension: String, encrypted: Boolean): File =
@@ -1370,12 +1395,14 @@ internal class GalleryStore(context: Context) {
             image.optLong("savedAtMillis").takeIf { it > 0 } ?: info?.lastModifiedTime()?.toMillis()
                 ?: if (RootGalleryFiles.contains(file)) 0L else file.lastModified(),
             sensitive = image.optBoolean("sensitive"),
+            durationMillis = image.optLong("durationMillis").coerceAtLeast(0L),
         )
     }
 
     private fun GalleryImage.toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("mime", mime).put("file", file.name)
         .put("pinned", pinned).put("savedAtMillis", savedAtMillis).put("sensitive", sensitive)
+        .apply { if (isVideo) put("durationMillis", durationMillis) }
 
     private fun commit(albums: List<GalleryAlbum>) {
         writeAtomically(index) { it.write(encodeIndex(albums)) }
@@ -1419,7 +1446,8 @@ internal class GalleryStore(context: Context) {
     private fun imageName(name: String, extension: String): String {
         if (name.endsWith(".$extension", ignoreCase = true)) return name
         val previous = name.substringAfterLast('.', "").lowercase()
-        val base = if (MimeTypeMap.getSingleton().getMimeTypeFromExtension(previous)?.startsWith("image/") == true) {
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(previous)
+        val base = if (type?.startsWith("image/") == true || type?.startsWith("video/") == true) {
             name.substringBeforeLast('.').ifEmpty { name }
         } else name
         return "$base.$extension"

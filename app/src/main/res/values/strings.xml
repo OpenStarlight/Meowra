@@ -73,7 +73,7 @@
     <string name="browser_download_percent">%1$d%%</string>
     <string name="gallery">Gallery</string>
     <string name="gallery_empty">No albums yet</string>
-    <string name="gallery_search_images">Search photos</string>
+    <string name="gallery_search_images">Search photos and videos</string>
     <string name="gallery_search_hint">Enter a name</string>
     <string name="gallery_search_action">Search</string>
     <string name="gallery_search_clear">Clear</string>
@@ -81,19 +81,19 @@
     <string name="gallery_name">Album name</string>
     <string name="gallery_edit">Edit album</string>
     <string name="gallery_find_duplicates">Find duplicates</string>
-    <string name="gallery_duplicate_photos">Duplicate photos</string>
-    <string name="gallery_duplicates_scanning">Checking all photos in this album…</string>
-    <string name="gallery_duplicates_none">No duplicate photos found</string>
-    <string name="gallery_duplicates_incomplete">No duplicates found in the photos checked</string>
+    <string name="gallery_duplicate_photos">Duplicates</string>
+    <string name="gallery_duplicates_scanning">Checking the entire album…</string>
+    <string name="gallery_duplicates_none">No duplicates found</string>
+    <string name="gallery_duplicates_incomplete">No duplicates found in the files checked</string>
     <string name="gallery_duplicates_failed">Could not check this album for duplicates</string>
-    <string name="gallery_duplicate_group">Group %1$d · %2$d photos</string>
+    <string name="gallery_duplicate_group">Group %1$d · %2$d items</string>
     <plurals name="gallery_duplicate_groups">
-        <item quantity="one">%1$d group · %2$d photos</item>
-        <item quantity="other">%1$d groups · %2$d photos</item>
+        <item quantity="one">%1$d group · %2$d items</item>
+        <item quantity="other">%1$d groups · %2$d items</item>
     </plurals>
     <plurals name="gallery_duplicates_skipped">
-        <item quantity="one">Skipped %d unreadable photo</item>
-        <item quantity="other">Skipped %d unreadable photos</item>
+        <item quantity="one">Skipped %d unreadable file</item>
+        <item quantity="other">Skipped %d unreadable files</item>
     </plurals>
     <string name="gallery_album_export">Export album</string>
     <string name="gallery_album_exporting">Exporting album…</string>
@@ -103,16 +103,16 @@
     <string name="gallery_album_exported">Album exported as ZIP</string>
     <string name="gallery_album_export_failed">Could not export the album</string>
     <string name="gallery_delete">Delete album</string>
-    <string name="gallery_delete_message">Delete “%1$s” and all its photos?</string>
+    <string name="gallery_delete_message">Delete “%1$s” and all its photos and videos?</string>
     <string name="gallery_choose_album">Choose an album</string>
-    <string name="gallery_album_empty">No photos yet</string>
+    <string name="gallery_album_empty">No photos or videos yet</string>
     <string name="gallery_album_save_failed">Could not save the album</string>
-    <string name="gallery_album_cleanup_pending">Changes saved. Old image files are still awaiting cleanup</string>
+    <string name="gallery_album_cleanup_pending">Changes saved. Old files are still awaiting cleanup</string>
     <string name="gallery_import">Import</string>
-    <string name="gallery_import_from_photos">Photos</string>
+    <string name="gallery_import_from_photos">Photos and videos</string>
     <string name="gallery_import_from_files">Files</string>
-    <string name="gallery_importing">Importing photos…</string>
-    <string name="gallery_import_result">Imported %1$d of %2$d photos</string>
+    <string name="gallery_importing">Importing…</string>
+    <string name="gallery_import_result">Imported %1$d of %2$d items</string>
     <string name="gallery_album_options">Album options</string>
     <string name="gallery_set_cover">Set album cover</string>
     <string name="gallery_cover_choose_photo">Choose from this album</string>
@@ -128,7 +128,7 @@
     <string name="gallery_photo_edit_crop_hint">Drag the corners to crop · Drag or pinch to reposition and zoom</string>
     <string name="gallery_photo_edit_name">%1$s (edited)</string>
     <string name="gallery_photo_edit_saved">Edited copy saved to this album</string>
-    <string name="gallery_delete_selected">Delete selected photos</string>
+    <string name="gallery_delete_selected">Delete selected items</string>
     <string name="gallery_rotate_screen">Rotate screen</string>
     <string name="gallery_image_pin">Pin</string>
     <string name="gallery_image_unpin">Unpin</string>
@@ -144,13 +144,34 @@
     <string name="gallery_image_move">Move</string>
     <string name="gallery_image_moved">Moved to “%1$s”</string>
     <string name="gallery_images_moving">Moving…</string>
-    <string name="gallery_images_moved">Moved %1$d photos to “%2$s”</string>
-    <string name="gallery_images_move_partial">Moved %1$d of %2$d photos to “%3$s”. The rest stayed in the original album.</string>
+    <string name="gallery_images_moved">Moved %1$d items to “%2$s”</string>
+    <string name="gallery_images_move_partial">Moved %1$d of %2$d items to “%3$s”. The rest stayed in the original album.</string>
     <string name="gallery_no_other_albums">No other albums</string>
     <string name="gallery_image_delete">Delete</string>
     <string name="gallery_image_delete_message">Delete「%1$s」?</string>
     <string name="gallery_image_action_failed">Could not perform the action</string>
     <string name="gallery_image_saved">Image saved</string>
+    <string name="gallery_video">Video</string>
+    <string name="gallery_video_play">Play video</string>
+    <string name="gallery_video_pause">Pause video</string>
+    <string name="gallery_video_seek">Video position</string>
+    <string name="gallery_video_long_press_speed">Long-press Speed</string>
+    <string name="gallery_video_long_press_off">Disabled</string>
+    <string name="gallery_video_mute">Mute video</string>
+    <string name="gallery_video_unmute">Unmute video</string>
+    <string name="gallery_video_brightness">Brightness %1$d%%</string>
+    <string name="gallery_video_volume">Volume %1$d%%</string>
+    <string name="gallery_video_rewind">−15 s</string>
+    <string name="gallery_video_forward">+15 s</string>
+    <string name="gallery_video_audio_unavailable">Unable to turn on sound right now</string>
+    <string name="gallery_video_speed">Playback Speed</string>
+    <string name="gallery_video_speed_value">%1$s×</string>
+    <string name="gallery_video_speed_custom">Custom speed</string>
+    <string name="gallery_video_speed_hint">Enter a speed from 0.25 to 4, with up to two decimal places</string>
+    <string name="gallery_video_speed_unsupported">This video does not support that speed. Kept the previous speed.</string>
+    <string name="gallery_video_failed">Unable to play this video</string>
+    <string name="gallery_video_saved">Video saved</string>
+    <string name="gallery_video_time_unknown">--:--</string>
     <string name="browser_previous_page">Previous page</string>
     <string name="browser_next_page">Next page</string>
     <string name="browser_page_count">%1$d/%2$d</string>
@@ -159,12 +180,12 @@
     <string name="browser_jump">Go</string>
     <string name="browser_image_saved_to_gallery">Image saved to the gallery</string>
     <plurals name="gallery_image_count">
-        <item quantity="one">%d photo</item>
-        <item quantity="other">%d photos</item>
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
     </plurals>
     <plurals name="gallery_delete_selected_message">
-        <item quantity="one">Delete %d selected photo?</item>
-        <item quantity="other">Delete %d selected photos?</item>
+        <item quantity="one">Delete %d selected item?</item>
+        <item quantity="other">Delete %d selected items?</item>
     </plurals>
     <string name="browser_image_save_failed">Could not save the image</string>
     <string name="browser_json_link_failed">Could not find an image URL in the JSON response</string>
@@ -227,21 +248,19 @@
         system settings
     </string>
     <string name="gallery_settings_mask_sensitive">Mask Sensitive Content</string>
-    <string name="gallery_settings_mask_sensitive_summary">Blur covers of sensitive albums and thumbnails of sensitive photos</string>
+    <string name="gallery_settings_mask_sensitive_summary">Blur sensitive album covers and thumbnails of sensitive photos and videos</string>
     <string name="gallery_check_duplicates_on_save">Check for Duplicates When Saving</string>
-    <string name="gallery_check_duplicates_on_save_summary">Check for duplicates and ask before adding images</string>
-    <string name="gallery_duplicate_save_title">Duplicate images found</string>
-    <string name="gallery_duplicate_save_message">An identical image is already in the destination album. Save this
-        image anyway?
-    </string>
-    <string name="gallery_duplicate_move_message">An identical image is already in the destination album. Move this image anyway?</string>
+    <string name="gallery_check_duplicates_on_save_summary">Check for duplicates and ask before adding photos or videos</string>
+    <string name="gallery_duplicate_save_title">Duplicates found</string>
+    <string name="gallery_duplicate_save_message">An identical file is already in the destination album. Save it anyway?</string>
+    <string name="gallery_duplicate_move_message">An identical file is already in the destination album. Move it anyway?</string>
     <plurals name="gallery_duplicate_move_batch_message">
-        <item quantity="one">%1$d photo matches a photo in the destination album or another selected photo.</item>
-        <item quantity="other">%1$d photos match photos in the destination album or other selected photos.</item>
+        <item quantity="one">%1$d file matches a file in the destination album or another selected file.</item>
+        <item quantity="other">%1$d files match files in the destination album or other selected files.</item>
     </plurals>
     <plurals name="gallery_duplicate_import_message">
-        <item quantity="one">%1$d image matches a photo in the destination album or another image in this import.</item>
-        <item quantity="other">%1$d images match photos in the destination album or other images in this import.</item>
+        <item quantity="one">%1$d file matches a file in the destination album or another file in this import.</item>
+        <item quantity="other">%1$d files match files in the destination album or other files in this import.</item>
     </plurals>
     <string name="gallery_duplicate_save_anyway">Save anyway</string>
     <string name="gallery_duplicate_move_anyway">Move anyway</string>
@@ -254,9 +273,9 @@
     <string name="gallery_protection_none">None</string>
     <string name="gallery_album_regular">Regular Album</string>
     <string name="gallery_block_screen_capture">Block Screenshots and Screen Recording</string>
-    <string name="gallery_block_screen_capture_summary">Protect selected albums and their photos from capture</string>
+    <string name="gallery_block_screen_capture_summary">Prevent screenshots and screen recordings of selected albums and their photos and videos</string>
     <string name="gallery_hide_recents_preview">Hide Previews in Recents</string>
-    <string name="gallery_hide_recents_preview_summary">Hide selected albums and their photos in the recent apps view</string>
+    <string name="gallery_hide_recents_preview_summary">Hide selected albums and their photos and videos in recent apps</string>
     <string name="gallery_hide_recents_preview_legacy">Try to hide album previews when leaving the app</string>
     <string name="gallery_blur_recents_preview">Blur Previews in Recents</string>
     <string name="gallery_blur_recents_preview_summary">Open system settings to blur previews for the entire app</string>
@@ -291,9 +310,9 @@
     <string name="gallery_album_sensitive">Sensitive Album</string>
     <string name="gallery_album_sensitive_summary">Blur this album cover when the sensitive content mask is on</string>
     <string name="gallery_random_browse">Shuffle Browsing</string>
-    <string name="gallery_random_browse_summary">Shuffle the photos on each side of the photo you open</string>
+    <string name="gallery_random_browse_summary">Shuffle the items on either side of the photo or video you open</string>
     <string name="gallery_random_album">Shuffle Album</string>
-    <string name="gallery_random_album_summary">Shuffle photos in this album when photos are added or deleted</string>
+    <string name="gallery_random_album_summary">Shuffle this album when you add or delete photos or videos</string>
     <string name="about_developer">Developer</string>
     <string name="about_other">Other</string>
     <string name="about_source_repository">Project Source Repository</string>

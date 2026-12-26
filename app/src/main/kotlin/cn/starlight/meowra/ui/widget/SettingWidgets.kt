@@ -199,6 +199,15 @@ internal fun ThemeTabBar(
 }
 
 @Composable
+internal fun MeowraStyle.settingContainerColor(): Color {
+    val surface = if (appearance == Appearance.Material) {
+        val scheme = MaterialTheme.colorScheme
+        lerp(scheme.surfaceContainerHigh, scheme.secondaryContainer, 0.26f)
+    } else MiuixTheme.colorScheme.surfaceContainer
+    return surface.copy(alpha = LocalBackgroundCardAlpha.current)
+}
+
+@Composable
 internal fun SettingGroup(content: @Composable ColumnScope.() -> Unit) {
     val style = LocalMeowraStyle.current
     if (style.appearance == Appearance.Material) {
@@ -208,7 +217,7 @@ internal fun SettingGroup(content: @Composable ColumnScope.() -> Unit) {
             modifier = Modifier.fillMaxWidth().postcardBorder(18.dp),
             cornerRadius = 18.dp,
             insideMargin = PaddingValues(0.dp),
-            colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = LocalBackgroundCardAlpha.current)),
+            colors = CardDefaults.defaultColors(color = style.settingContainerColor()),
             content = content,
         )
     }
@@ -255,8 +264,7 @@ internal fun SettingRow(
     } else null
     if (style.appearance == Appearance.Material) {
         val shapes = ListItemDefaults.segmentedShapes(index, count, ListItemDefaults.shapes(shape = RoundedCornerShape(6.dp)))
-        val scheme = MaterialTheme.colorScheme
-        val surface = lerp(scheme.surfaceContainerHigh, scheme.secondaryContainer, 0.26f).copy(alpha = LocalBackgroundCardAlpha.current)
+        val surface = style.settingContainerColor()
         val colors = ListItemDefaults.segmentedColors(containerColor = surface, disabledContainerColor = surface)
         val supporting: @Composable (() -> Unit)? = summary?.let { value -> { Text(value) } }
         val headline: @Composable () -> Unit = { Text(title) }

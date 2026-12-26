@@ -51,6 +51,7 @@ internal fun MeowraIconButton(
     backdrop: Backdrop? = null,
     floatingSize: Dp? = null,
     backgroundColor: Color = Color.Unspecified,
+    glassShadow: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val style = LocalMeowraStyle.current
@@ -73,12 +74,12 @@ internal fun MeowraIconButton(
             content = content,
         )
         enabled && style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-            if (postcard == null && floatingSize == null) {
+            if (postcard == null && floatingSize == null && glassShadow) {
                 GlassIconButton(onClick, modifier, content = content)
             } else {
                 GlassIconButton(
                     onClick, modifier.postcardBorder(), backdrop = backdrop,
-                    size = floatingSize ?: GlassTopAppBarDefaults.ButtonSize, shadow = Os4ControlShadow,
+                    size = floatingSize ?: GlassTopAppBarDefaults.ButtonSize, shadow = if (glassShadow) Os4ControlShadow else null,
                     fill = if (postcard != null) fill else GlassTopAppBarDefaults.buttonFill(),
                     material = if (postcard == null) null else GlassTopAppBarDefaults.buttonMaterial()
                         .withPostcardTint(fill, if (highlighted) 0.92f else 0.72f),

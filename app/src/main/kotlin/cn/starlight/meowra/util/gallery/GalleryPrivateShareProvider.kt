@@ -6,9 +6,15 @@ import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
+import android.os.ProxyFileDescriptorCallback
 import android.os.SystemClock
+import android.os.storage.StorageManager
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.OsConstants
 import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.util.openGalleryImage
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +46,35 @@ class GalleryPrivateShareProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val share = shares[uri]?.takeIf { it.isActive && mode == "r" } ?: throw FileNotFoundException()
+        if (share.image.isVideo) {
+            val storage = context?.getSystemService(StorageManager::class.java) ?: throw FileNotFoundException()
+            val input = try {
+                share.image.videoSource() ?: throw FileNotFoundException()
+            } catch (error: Exception) {
+                throw FileNotFoundException().apply { initCause(error) }
+            }
+            val thread = HandlerThread("GalleryVideoShare").apply { start() }
+            val callback = object : ProxyFileDescriptorCallback() {
+                override fun onGetSize() = input.size
+
+                override fun onRead(offset: Long, size: Int, data: ByteArray): Int = try {
+                    input.readAt(offset, data, 0, size).coerceAtLeast(0)
+                } catch (error: Exception) {
+                    throw ErrnoException("read", OsConstants.EIO, error)
+                }
+
+                override fun onRelease() {
+                    runCatching { input.close() }
+                    thread.quitSafely()
+                }
+            }
+            try {
+                return storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, callback, Handler(thread.looper))
+            } catch (error: Exception) {
+                callback.onRelease()
+                throw FileNotFoundException().apply { initCause(error) }
+            }
+        }
         val [reader, writer] = try {
             ParcelFileDescriptor.createReliablePipe()
         } catch (error: IOException) {

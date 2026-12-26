@@ -507,12 +507,12 @@ internal fun GalleryAlbumScreen(
 
     val resources = LocalResources.current
     val duplicateCheck = rememberGalleryDuplicateCheck()
-    val importPhotos: (List<Uri>) -> Unit = { photos ->
+    val importMedia: (List<Uri>) -> Unit = { photos ->
         if (photos.isNotEmpty() && !importing && canUseAlbum()) {
             importing = true
             scope.launch {
                 try {
-                    val count = store.importImages(album, photos, duplicateCheck)
+                    val count = store.importMedia(album, photos, duplicateCheck)
                     if (count != photos.size) Toast.makeText(
                         context, resources.getString(R.string.gallery_import_result, count, photos.size), Toast.LENGTH_SHORT,
                     ).show()
@@ -522,15 +522,15 @@ internal fun GalleryAlbumScreen(
             }
         }
     }
-    val photoPicker = rememberLauncherForActivityResult(PickMultipleVisualMedia(), onResult = importPhotos)
-    val filePicker = rememberLauncherForActivityResult(OpenMultipleDocuments(), onResult = importPhotos)
+    val photoPicker = rememberLauncherForActivityResult(PickMultipleVisualMedia(), onResult = importMedia)
+    val filePicker = rememberLauncherForActivityResult(OpenMultipleDocuments(), onResult = importMedia)
     val importLabels = listOf(R.string.gallery_import_from_photos, R.string.gallery_import_from_files)
     val chooseImport: (Int) -> Unit = { option ->
         importMenuOpen = false
         if (active && !importing) authorizeOperation {
             try {
-                if (option == 0) photoPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-                else filePicker.launch(arrayOf("image/*"))
+                if (option == 0) photoPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo))
+                else filePicker.launch(arrayOf("image/*", "video/*"))
             } catch (_: ActivityNotFoundException) {
                 Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
             }
@@ -565,6 +565,7 @@ internal fun GalleryAlbumScreen(
             val subtitle = when {
                 settingCover -> if (album.images.isNotEmpty()) stringResource(R.string.gallery_cover_choose_photo) else ""
                 selecting -> stringResource(R.string.gallery_selected_count, selectedIds.size)
+                importing && album.images.isNotEmpty() -> stringResource(R.string.gallery_importing)
                 duplicateSearch != null && photoCount == 0 -> album.name
                 duplicateSearch != null -> pluralStringResource(
                     R.plurals.gallery_duplicate_groups, photoGroups.size, photoGroups.size, photoCount,

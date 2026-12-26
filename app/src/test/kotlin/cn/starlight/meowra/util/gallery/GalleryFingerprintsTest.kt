@@ -38,6 +38,33 @@ class GalleryFingerprintsTest {
     }
 
     @Test
+    fun imageSavesExcludeEvenSameSizeAndUnknownSizeVideos() {
+        val photo = File("photo.jpg")
+        val video = File("video.mp4")
+        val hidden = File("private.meowraenc")
+        val album = listOf(photo, video, hidden)
+        val visited = mutableListOf<File>()
+        val sizes = GallerySizeIndex<File> { visited.add(it); it }
+        sizes.remember(photo, 42)
+        sizes.remember(video, 42)
+        val videos = setOf(video, hidden)
+        val images = sizes.index(album, reader.caller, readFileSize = false, exclude = videos::contains)
+        assertEquals(listOf(photo), visited)
+        assertEquals(mapOf(42L to listOf(photo)), images)
+        val all = sizes.index(album, reader.caller, readFileSize = false)
+        assertEquals(listOf(photo, video), all[42L])
+        assertEquals(listOf(hidden), all[null])
+        assertEquals(images, sizes.index(album, reader.caller, readFileSize = false, exclude = videos::contains))
+        val added = File("new.jpg")
+        sizes.remember(added, 45)
+        val next = listOf(added) + album
+        sizes.append(album, next, listOf(added))
+        visited.clear()
+        assertEquals(listOf(added), sizes.index(next, reader.caller, false, videos::contains)[45L])
+        assertTrue(visited.isEmpty())
+    }
+
+    @Test
     fun sharedFileChangesRefreshOnlyTheAffectedSize() {
         var length = 3L
         var reads = 0

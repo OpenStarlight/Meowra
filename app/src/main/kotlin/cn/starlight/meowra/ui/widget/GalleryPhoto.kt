@@ -2,6 +2,7 @@ package cn.starlight.meowra.ui.widget
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.text.format.DateUtils
 import android.util.LruCache
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animate
@@ -15,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.GalleryAlbum
 import cn.starlight.meowra.ui.GalleryImage
@@ -111,6 +115,7 @@ private class GalleryDecodeQueue(var available: Int, val reserveVisible: Boolean
 
 private val galleryPreviewQueue = GalleryDecodeQueue(4, reserveVisible = true)
 private val galleryProtectedQueue = GalleryDecodeQueue(2, reserveVisible = true)
+private val galleryVideoQueue = GalleryDecodeQueue(2, reserveVisible = true)
 private val galleryViewerQueue = GalleryDecodeQueue(2)
 private val galleryRestoreQueue = GalleryDecodeQueue(2)
 
@@ -171,6 +176,7 @@ private class GalleryBitmapCache(capacity: Int) : LruCache<GalleryBitmapKey, Bit
         val queue = when {
             key.height != null -> galleryViewerQueue
             packed != null || key.onDisk -> galleryRestoreQueue
+            image.isVideo -> galleryVideoQueue
             key.encrypted || RootGalleryFiles.contains(key.file) -> galleryProtectedQueue
             else -> galleryPreviewQueue
         }
@@ -284,6 +290,7 @@ internal fun <T> GalleryPhotoPrefetch(
             // 已预组合的项进入屏幕时不会重新发起请求
             galleryPreviewQueue.startNext()
             galleryProtectedQueue.startNext()
+            galleryVideoQueue.startNext()
             for (distance in 1..near) {
                 val index = edge + distance * step
                 if (index in pending) continue
@@ -329,6 +336,12 @@ internal fun GalleryAlbumCover(
                 contentDescription = cover.name.takeUnless { locked },
                 grid = grid, itemId = album.id, tileSize = tileSize,
             )
+            if (!locked && grid != null) {
+                val video = remember(album) {
+                    if (cover.isVideo) cover else album.coverImageId?.let { id -> album.images.find { it.id == id && it.isVideo } }
+                }
+                if (video != null) GalleryVideoBadge(video, Modifier.align(Alignment.TopStart).padding(8.dp))
+            }
         } else if (!locked) {
             emptyContent()
         }
@@ -384,7 +397,8 @@ internal fun GalleryPhoto(
     if (failed) {
         val style = LocalMeowraStyle.current
         Box(modifier.background(style.surface), contentAlignment = Alignment.Center) {
-            Icon(painterResource(R.drawable.ic_background_image), contentDescription, Modifier.size(24.dp), tint = style.secondaryText)
+            if (image.isVideo) Icon(painterResource(R.drawable.ic_gallery_play_circle), contentDescription, Modifier.size(24.dp), tint = style.secondaryText)
+            else Icon(painterResource(R.drawable.ic_background_image), contentDescription, Modifier.size(24.dp), tint = style.secondaryText)
         }
         return
     }
@@ -437,9 +451,34 @@ internal fun rememberGalleryBitmap(
 }
 
 @Composable
+private fun GalleryVideoBadge(image: GalleryImage, modifier: Modifier = Modifier, showDuration: Boolean = true) {
+    Row(
+        modifier.background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painterResource(R.drawable.ic_gallery_play_circle), stringResource(R.string.gallery_video),
+            Modifier.weight(1f, fill = false).size(13.dp), tint = Color.White,
+        )
+        if (!showDuration) return@Row
+        val duration = if (image.durationMillis > 0L) remember(image.durationMillis) {
+            DateUtils.formatElapsedTime((image.durationMillis / 1000).coerceAtLeast(1))
+        } else stringResource(R.string.gallery_video_time_unknown)
+        Text(
+            duration, Modifier.weight(duration.length * 0.5f, fill = false).padding(end = 1.dp),
+            color = Color.White, style = LocalMeowraStyle.current.caption, letterSpacing = 0.sp, lineHeight = 12.sp,
+            autoSize = TextAutoSize.StepBased(3.sp, 10.sp, 0.5.sp), maxLines = 1,
+        )
+    }
+}
+
+@Composable
 internal fun GalleryPhotoBadge(image: GalleryImage, modifier: Modifier = Modifier) {
-    if (!image.sensitive && !image.pinned) return
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+    if (!image.sensitive && !image.pinned && !image.isVideo) return
+    Row(
+        modifier, horizontalArrangement = Arrangement.spacedBy(if (image.isVideo) 2.dp else 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (image.sensitive) {
             Box(Modifier.size(19.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
                 Symbol(MiuixIcons.Symbol.Prohibit, stringResource(R.string.gallery_image_sensitive), Modifier.size(12.dp), tint = Color.White)
@@ -448,6 +487,11 @@ internal fun GalleryPhotoBadge(image: GalleryImage, modifier: Modifier = Modifie
         if (image.pinned) {
             Box(Modifier.size(19.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape), contentAlignment = Alignment.Center) {
                 Symbol(MiuixIcons.Symbol.Pin, stringResource(R.string.gallery_image_pinned), Modifier.size(12.dp), tint = Color.White)
+            }
+        }
+        if (image.isVideo) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                GalleryVideoBadge(image, showDuration = !(image.sensitive && image.pinned))
             }
         }
     }

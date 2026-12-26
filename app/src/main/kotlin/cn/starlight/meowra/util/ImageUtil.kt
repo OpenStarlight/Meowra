@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Rect
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.unit.IntSize
@@ -15,6 +16,7 @@ import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.util.gallery.GalleryEncryption
 import cn.starlight.meowra.util.gallery.GalleryPrivateShareProvider
 import cn.starlight.meowra.util.gallery.RootGalleryFiles
+import cn.starlight.meowra.util.gallery.videoMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -39,8 +41,10 @@ internal fun pruneGalleryShares(context: Context) {
 }
 
 internal suspend fun galleryShareUri(context: Context, image: GalleryImage): Uri = withContext(Dispatchers.IO) {
-    if (image.encrypted) return@withContext GalleryPrivateShareProvider.createUri(context, image)
     val file = image.file
+    if (image.encrypted || (image.isVideo && RootGalleryFiles.contains(file))) {
+        return@withContext GalleryPrivateShareProvider.createUri(context, image)
+    }
     val authority = "${context.packageName}.gallery"
     if (!RootGalleryFiles.contains(file)) return@withContext FileProvider.getUriForFile(context, authority, file, image.name)
     val directory = File(context.cacheDir, "gallery-share")
@@ -121,7 +125,26 @@ private fun decodeImageSource(
 
 internal fun decodeImageBitmap(
     image: GalleryImage, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false, tileSize: IntSize? = null,
-): Bitmap? = decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, image.takeIf { it.encrypted }, tileSize)
+): Bitmap? {
+    if (!image.isVideo) return decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, image.takeIf { it.encrypted }, tileSize)
+    return image.videoMetadata {
+        val edge = if (tileSize == null) maxOf(maxSize, fitHeight ?: 0) else 2 * maxOf(tileSize.width, tileSize.height)
+        val time = if (fitWidth && tileSize == null) 0L else -1L
+        val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            getScaledFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, edge, edge)
+        } else getFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        if (frame == null) return@videoMetadata null
+        val scale = tileSize?.previewScale(frame.width, frame.height)
+            ?: minOf(1f, edge.toFloat() / maxOf(frame.width, frame.height))
+        val area = tileSize?.centerCrop(frame.width, frame.height)
+        val bitmap = Bitmap.createBitmap(
+            frame, area?.left ?: 0, area?.top ?: 0, area?.width() ?: frame.width, area?.height() ?: frame.height,
+            Matrix().apply { setScale(scale, scale) }, true,
+        )
+        if (bitmap !== frame) frame.recycle()
+        bitmap
+    }
+}
 
 internal fun decodeImageBitmap(
     file: File,

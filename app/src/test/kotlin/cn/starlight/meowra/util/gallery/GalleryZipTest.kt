@@ -45,6 +45,29 @@ class GalleryZipTest {
     }
 
     @Test
+    fun videoKeepsItsTypeAndDurationAcrossStorageChangesAndMixedExport() {
+        val video = GalleryImage("v", "片段.mp4", "video/mp4", File("v.mp4"), false, 1_700_000_000_000L, durationMillis = 87_600L)
+        val moved = video.copy(file = File("v.meowraenc"))
+        assertTrue(moved.isVideo && moved.encrypted && !photo.isVideo)
+        assertEquals(87_600L, moved.durationMillis)
+        val bytes = Random(13).nextBytes(512 * 1024 + 7)
+        val output = ByteArrayOutputStream()
+        GalleryZip(output, EmptyCoroutineContext).use {
+            it.add(photo, "photo".byteInputStream())
+            it.add(moved, bytes.inputStream())
+            it.add(video, bytes.inputStream())
+        }
+        ZipInputStream(output.toByteArray().inputStream()).use {
+            assertEquals("猫_图.webp", it.nextEntry.name)
+            assertEquals("片段.mp4", it.nextEntry.name)
+            assertArrayEquals(bytes, it.readBytes())
+            assertEquals("片段 (2).mp4", it.nextEntry.name)
+            assertArrayEquals(bytes, it.readBytes())
+            assertNull(it.nextEntry)
+        }
+    }
+
+    @Test
     fun skipsExistingSuffixesAndNormalizesNames() {
         val names = GalleryExportNames()
         names.reserve("A\u030A.ZIP")

@@ -16,6 +16,7 @@ import android.os.LocaleList
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.provider.Settings
+import android.view.Window
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
@@ -78,6 +79,13 @@ internal object SystemUtil {
     }
 
     private val userId get() = Process.myUid() / 100_000
+
+    fun windowBrightness(window: Window): Float = window.attributes.screenBrightness.takeIf { it >= 0f }
+        ?: (Settings.System.getInt(window.context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f).coerceIn(0f, 1f)
+
+    fun setWindowBrightness(window: Window, brightness: Float) {
+        window.attributes = window.attributes.apply { screenBrightness = brightness }
+    }
 
     fun hasStoragePermission(context: Context): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager()

@@ -12,6 +12,7 @@ import kotlin.coroutines.CoroutineContext
 internal class GallerySizeIndex<T>(private val file: (T) -> File) {
     private val lengths = WeakHashMap<File, Long>()
     private var groups = hashMapOf<Long?, MutableList<T>>()
+    private var excluded: ((T) -> Boolean)? = null
     var images: List<T>? = null
         private set
 
@@ -38,14 +39,19 @@ internal class GallerySizeIndex<T>(private val file: (T) -> File) {
         if (clearLengths) lengths.clear()
     }
 
-    fun index(source: List<T>, caller: CoroutineContext, readFileSize: Boolean = true): Map<Long?, List<T>> {
-        if (images !== source) {
+    fun index(
+        source: List<T>, caller: CoroutineContext, readFileSize: Boolean = true, exclude: ((T) -> Boolean)? = null,
+    ): Map<Long?, List<T>> {
+        if (images !== source || excluded != exclude) {
             reset()
-            source.groupByTo(groups) {
+            excluded = exclude
+            for (item in source) {
                 caller.ensureActive()
-                val path = file(it)
-                // 私密和隐蔽图片只用实际读写过的明文长度，未知大小的仍需比对
-                if (readFileSize) lengths.getOrPut(path) { path.length() } else lengths[path]
+                if (exclude?.invoke(item) == true) continue
+                val path = file(item)
+                // 私密和隐蔽文件只用实际读写过的明文长度，未知大小的仍需比对
+                val size = if (readFileSize) lengths.getOrPut(path) { path.length() } else lengths[path]
+                groups.getOrPut(size) { mutableListOf() }.add(item)
             }
             images = source
         }
@@ -56,6 +62,7 @@ internal class GallerySizeIndex<T>(private val file: (T) -> File) {
     fun append(previous: List<T>, current: List<T>, added: List<T>) {
         if (images !== previous) return
         for (item in added) {
+            if (excluded?.invoke(item) == true) continue
             val size = lengths[file(item)] ?: return reset()
             groups.getOrPut(size) { mutableListOf() }.add(item)
         }

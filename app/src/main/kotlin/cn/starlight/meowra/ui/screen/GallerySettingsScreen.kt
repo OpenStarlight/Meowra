@@ -60,6 +60,7 @@ import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.Layers
 import top.yukonga.miuix.kmp.icon.symbol.MoveFile
 import top.yukonga.miuix.kmp.icon.symbol.Next
+import top.yukonga.miuix.kmp.icon.symbol.PlaybackSpeed
 import top.yukonga.miuix.kmp.icon.symbol.PrivacySecurity
 import top.yukonga.miuix.kmp.icon.symbol.Prohibit
 import top.yukonga.miuix.kmp.icon.symbol.RecentTasks
@@ -131,25 +132,34 @@ internal fun GallerySettingsContent(
 
     SettingGroup {
         SettingRow(
-            R.string.gallery_settings_mask_sensitive, 0, 4,
+            R.string.gallery_settings_mask_sensitive, 0, 5,
             icon = MiuixIcons.Symbol.Prohibit,
             summary = stringResource(R.string.gallery_settings_mask_sensitive_summary),
             checked = settings.maskSensitiveContent,
             onCheckedChange = { onSettingsChange(settings.copy(maskSensitiveContent = it)) },
         )
         SettingRow(
-            R.string.gallery_check_duplicates_on_save, 1, 4,
+            R.string.gallery_check_duplicates_on_save, 1, 5,
             icon = MiuixIcons.Symbol.Copy,
             summary = stringResource(R.string.gallery_check_duplicates_on_save_summary),
             checked = settings.checkDuplicatesOnSave,
             onCheckedChange = { onSettingsChange(settings.copy(checkDuplicatesOnSave = it)) },
         )
         SettingCombo(
+            R.string.gallery_video_long_press_speed,
+            GallerySettings.longPressSpeeds.map { speed ->
+                if (speed == 0f) stringResource(R.string.gallery_video_long_press_off)
+                else stringResource(R.string.gallery_video_speed_value, speed.toString().removeSuffix(".0"))
+            },
+            selected = GallerySettings.longPressSpeeds.indexOf(settings.longPressSpeed),
+            index = 2, count = 5, glassBackdrop = glassBackdrop, icon = MiuixIcons.Symbol.PlaybackSpeed,
+        ) { index -> onSettingsChange(settings.copy(longPressSpeed = GallerySettings.longPressSpeeds[index])) }
+        SettingCombo(
             R.string.gallery_storage_position,
             if (hiddenStorage) listOf(stringResource(R.string.gallery_hidden_storage_location))
             else listOf(stringResource(R.string.gallery_storage_app), stringResource(R.string.gallery_storage_shared)),
             selected = if (!hiddenStorage && gallery.storageLocation == GalleryStorageLocation.Storage) 1 else 0,
-            index = 2, count = 4, glassBackdrop = glassBackdrop,
+            index = 3, count = 5, glassBackdrop = glassBackdrop,
             icon = MiuixIcons.Symbol.AppData,
             enabled = storageActionsEnabled,
             summary = stringResource(when {
@@ -161,7 +171,7 @@ internal fun GallerySettingsContent(
             requestStorageAction(if (index == GalleryStorageLocation.App.ordinal) GalleryStorageAction.UseApp else GalleryStorageAction.UseStorage)
         }
         SettingRow(
-            R.string.gallery_content_protection, 3, 4,
+            R.string.gallery_content_protection, 4, 5,
             icon = MiuixIcons.Symbol.PrivacySecurity,
             summary = stringResource(R.string.gallery_content_protection_summary),
             onClick = onOpenContentProtection,

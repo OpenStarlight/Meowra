@@ -2,6 +2,7 @@ package cn.starlight.meowra.util.gallery
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
@@ -128,27 +129,95 @@ internal object GalleryEncryption {
         }
     }
 
+    private fun readKey(data: DataInputStream): SecretKey {
+        if (!ByteArray(header.size).also(data::readFully).contentEquals(header)) {
+            throw IOException("Invalid gallery encryption header")
+        }
+        val iv = ByteArray(ivBytes).also(data::readFully)
+        val wrappedKey = ByteArray(keyBytes + tagBytes).also(data::readFully)
+        val rawKey = Cipher.getInstance(transformation).run {
+            init(Cipher.DECRYPT_MODE, wrappingKey(create = false), GCMParameterSpec(tagBytes * Byte.SIZE_BITS, iv))
+            updateAAD(header)
+            doFinal(wrappedKey)
+        }
+        return try {
+            SecretKeySpec(rawKey, KeyProperties.KEY_ALGORITHM_AES)
+        } finally {
+            rawKey.fill(0)
+        }
+    }
+
     fun open(input: InputStream): InputStream {
         val data = DataInputStream(input)
         try {
-            if (!ByteArray(header.size).also(data::readFully).contentEquals(header)) {
-                throw IOException("Invalid gallery encryption header")
-            }
-            val iv = ByteArray(ivBytes).also(data::readFully)
-            val wrappedKey = ByteArray(keyBytes + tagBytes).also(data::readFully)
-            val rawKey = Cipher.getInstance(transformation).run {
-                init(Cipher.DECRYPT_MODE, wrappingKey(create = false), GCMParameterSpec(tagBytes * Byte.SIZE_BITS, iv))
-                updateAAD(header)
-                doFinal(wrappedKey)
-            }
-            val key = try {
-                SecretKeySpec(rawKey, KeyProperties.KEY_ALGORITHM_AES)
-            } finally {
-                rawKey.fill(0)
-            }
-            return DecryptedInputStream(data, key)
+            return DecryptedInputStream(data, readKey(data))
         } catch (error: Exception) {
             closeOnFailure(data, error)
+            throw error
+        }
+    }
+
+    fun openVideo(input: GalleryVideoFile): GalleryVideoFile {
+        try {
+            val envelope = ByteArray(header.size + ivBytes + keyBytes + tagBytes)
+            input.readFully(0L, envelope)
+            val key = readKey(DataInputStream(envelope.inputStream()))
+            // 视频按整块连续写入，末尾还有一个经过认证的空块
+            val overhead = Int.SIZE_BYTES + tagBytes
+            val payload = input.size - envelope.size - overhead
+            if (payload <= 0) throw IOException()
+            val stride = blockBytes + overhead
+            val blocks = (payload - 1) / stride + 1
+            val length = payload - blocks * overhead
+            if (length <= (blocks - 1) * blockBytes) throw IOException()
+
+            return object : GalleryVideoFile {
+                override val size = length
+                private var current = -1L
+                private var block = ByteArray(0)
+
+                init {
+                    decrypt(blocks)
+                }
+
+                private fun decrypt(sequence: Long): ByteArray {
+                    val start = minOf(sequence * blockBytes, size)
+                    val count = minOf(size - start, blockBytes.toLong()).toInt()
+                    val record = ByteArray(count + overhead)
+                    input.readFully(envelope.size + start + sequence * overhead, record)
+                    if (ByteBuffer.wrap(record).int != count) throw IOException()
+                    return try {
+                        blockCipher(Cipher.DECRYPT_MODE, key, sequence, count).doFinal(record, Int.SIZE_BYTES, count + tagBytes)
+                    } catch (error: GeneralSecurityException) {
+                        throw IOException(error)
+                    }
+                }
+
+                override fun readFully(position: Long, buffer: ByteArray, offset: Int, count: Int) {
+                    if (position < 0 || count < 0 || position > size - count) throw IOException()
+                    var copied = 0
+                    while (copied < count) {
+                        val sequence = (position + copied) / blockBytes
+                        if (sequence != current) {
+                            val next = decrypt(sequence)
+                            block.fill(0)
+                            block = next
+                            current = sequence
+                        }
+                        val start = ((position + copied) % blockBytes).toInt()
+                        val bytes = minOf(count - copied, block.size - start)
+                        block.copyInto(buffer, offset + copied, start, start + bytes)
+                        copied += bytes
+                    }
+                }
+
+                override fun close() {
+                    block.fill(0)
+                    input.close()
+                }
+            }
+        } catch (error: Exception) {
+            closeOnFailure(input, error)
             throw error
         }
     }
@@ -225,7 +294,7 @@ internal object GalleryEncryption {
         }
     }
 
-    private fun closeOnFailure(input: InputStream, error: Exception) {
+    private fun closeOnFailure(input: Closeable, error: Exception) {
         try {
             input.close()
         } catch (closeError: Exception) {

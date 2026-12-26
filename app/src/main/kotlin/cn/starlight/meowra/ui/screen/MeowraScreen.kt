@@ -358,6 +358,7 @@ internal fun MeowraScreen(
     var cropImage by rememberSaveable { mutableStateOf<String?>(null) }
     var editingConfigurationId by rememberSaveable { mutableStateOf<String?>(null) }
     var openAlbumId by rememberSaveable { mutableStateOf<String?>(null) }
+    val videoSound = rememberSaveable(openAlbumId, saver = GalleryVideoSound.Saver) { GalleryVideoSound() }
     var showingDuplicates by rememberSaveable { mutableStateOf(false) }
     var editingAlbumId by rememberSaveable { mutableStateOf<String?>(null) }
     var albumEditorOpen by rememberSaveable { mutableStateOf(false) }
@@ -1833,6 +1834,7 @@ internal fun MeowraScreen(
                 showAlbumAccess(route, album, close) { album ->
                     GalleryImageScreen(
                         gallery, route.albumId, album.images, route.imageId, randomBrowse = album.randomBrowse,
+                        videoSound = videoSound,
                         duplicateSearch = (stack.lastOrNull { it is GalleryAlbumRoute } as? GalleryAlbumRoute)?.duplicateSearch,
                         authorizeAlbum = ::authorizeAlbum,
                         canUseAlbum = { stack.lastOrNull() == route && canViewAlbum(album, route) },

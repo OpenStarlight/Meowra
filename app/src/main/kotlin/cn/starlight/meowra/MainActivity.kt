@@ -121,6 +121,8 @@ class MainActivity : ComponentActivity() {
             GallerySettings(
                 maskSensitiveContent = preferences.getBoolean("gallery_mask_sensitive_content", false),
                 checkDuplicatesOnSave = preferences.getBoolean("gallery_check_duplicates_on_save", true),
+                longPressSpeed = preferences.getFloat("gallery_video_long_press_speed", 2f)
+                    .takeIf { it in GallerySettings.longPressSpeeds } ?: 2f,
                 protectionScope = preferences.getStringSet("gallery_protection_scope", null)?.let { saved ->
                     GalleryProtectionScope.entries.filterTo(mutableSetOf()) { it.name in saved }
                 } ?: GallerySettings().protectionScope,
@@ -293,6 +295,7 @@ class MainActivity : ComponentActivity() {
                                 preferences.edit {
                                     putBoolean("gallery_mask_sensitive_content", it.maskSensitiveContent)
                                     putBoolean("gallery_check_duplicates_on_save", it.checkDuplicatesOnSave)
+                                    putFloat("gallery_video_long_press_speed", it.longPressSpeed)
                                     putStringSet("gallery_protection_scope", it.protectionScope.mapTo(mutableSetOf()) { scope -> scope.name })
                                     putBoolean("gallery_block_screen_capture", it.blockScreenCapture)
                                     putBoolean("gallery_hide_recents_preview", it.hideRecentsPreview)

@@ -55,6 +55,7 @@ internal fun GalleryDetailTopBar(
     backdrop: Backdrop? = null,
     transparentContainer: Boolean = false,
     titlePage: Int? = null,
+    titleEndPadding: () -> Dp = { 68.dp },
 ) {
     val style = LocalMeowraStyle.current
     val modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
@@ -108,7 +109,7 @@ internal fun GalleryDetailTopBar(
                     )
                 }
                 if (titlePage != null) {
-                    Box(Modifier.matchParentSize().padding(horizontal = 68.dp), contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.matchParentSize().padding(start = 68.dp, end = titleEndPadding()), contentAlignment = Alignment.CenterStart) {
                         GalleryChangingLabel(titlePage, title to subtitle) { (name, detail) ->
                             Column {
                                 MiuixText(

@@ -4,8 +4,10 @@ import android.content.ClipData
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
+import android.os.SystemClock
 import android.text.format.DateFormat
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.animation.core.animateFloatAsState
@@ -33,16 +35,20 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -53,6 +59,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -67,6 +74,7 @@ import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.GalleryAlbum
 import cn.starlight.meowra.ui.GalleryImage
 import cn.starlight.meowra.ui.GalleryStore
+import cn.starlight.meowra.ui.GalleryVideoSound
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.ContentSystemBars
 import cn.starlight.meowra.ui.widget.GalleryDetailTopBar
@@ -74,16 +82,20 @@ import cn.starlight.meowra.ui.widget.GalleryPictureAction
 import cn.starlight.meowra.ui.widget.GalleryPictureGlassMenu
 import cn.starlight.meowra.ui.widget.GalleryPictureGlassPopup
 import cn.starlight.meowra.ui.widget.GalleryPictureToolbarAction
+import cn.starlight.meowra.ui.widget.GalleryVideo
+import cn.starlight.meowra.ui.widget.GalleryVideoSpeedButton
 import cn.starlight.meowra.ui.widget.LayeredBackdrop
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.ui.widget.MeowraTextField
 import cn.starlight.meowra.ui.widget.contentSafeDrawing
 import cn.starlight.meowra.ui.widget.rememberGalleryBitmap
 import cn.starlight.meowra.ui.widget.topBarBlur
+import cn.starlight.meowra.util.SystemUtil
 import cn.starlight.meowra.util.galleryFitWidthZoom
 import cn.starlight.meowra.util.galleryShareUri
 import java.util.Date
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
@@ -107,6 +119,7 @@ internal fun GalleryImageScreen(
     images: List<GalleryImage>,
     initialImageId: String,
     randomBrowse: Boolean,
+    videoSound: GalleryVideoSound,
     duplicateSearch: GalleryDuplicateSearch?,
     authorizeAlbum: (GalleryAlbum, () -> Unit) -> Unit,
     authorizeOperation: (() -> Unit) -> Unit,
@@ -158,6 +171,49 @@ internal fun GalleryImageScreen(
             editedImageShown()
         }
     }
+    val videoSpeed = rememberSaveable(albumId, initialImageId) { mutableFloatStateOf(1f) }
+    // 播放器等翻页停稳再切换，按钮按视频的可见比例原地淡入淡出
+    val videoFraction = remember(pager, pages) {
+        derivedStateOf {
+            val index = pager.currentPage
+            val offset = pager.currentPageOffsetFraction
+            val current = pages.getOrNull(index)?.isVideo == true
+            val adjacent = pages.getOrNull(index + if (offset < 0f) -1 else 1)?.isVideo ?: current
+            val distance = if (current == adjacent) 0f else abs(offset)
+            if (current) 1f - distance else distance
+        }
+    }
+    val speedSpace by remember(videoFraction) { derivedStateOf { (videoFraction.value * 5f).coerceAtMost(1f) } }
+    val videoBrightness = rememberSaveable(albumId, initialImageId) { mutableFloatStateOf(-1f) }
+    val window = LocalActivity.current?.window
+    if (active && image.isVideo && window != null) {
+        LaunchedEffect(window) {
+            val original = window.attributes.screenBrightness
+            try {
+                snapshotFlow { videoBrightness.floatValue }.collect { value ->
+                    if (value >= 0f) SystemUtil.setWindowBrightness(window, value)
+                }
+            } finally {
+                if (videoBrightness.floatValue >= 0f) SystemUtil.setWindowBrightness(window, original)
+            }
+        }
+    }
+    // 只给真正翻走的视频计时，相邻预加载页不提前读取或覆盖进度
+    val resumePoints = rememberSaveable(albumId, initialImageId) { hashMapOf<String, Pair<Long, Int>>() }
+    val videoPosition = if (image.isVideo) rememberSaveable(image.id) {
+        val point = resumePoints[image.id]
+        mutableIntStateOf(point?.takeIf { SystemClock.elapsedRealtime() - it.first in 0L..5000L }?.second ?: 0)
+    } else null
+    if (videoPosition != null) {
+        DisposableEffect(image.id) {
+            resumePoints.remove(image.id)
+            onDispose {
+                val now = SystemClock.elapsedRealtime()
+                resumePoints.values.removeAll { now - it.first > 5000L }
+                if (videoPosition.intValue > 0) resumePoints[image.id] = now to videoPosition.intValue
+            }
+        }
+    }
     var showControls by rememberSaveable { mutableStateOf(true) }
     val controlsAlpha by animateFloatAsState(
         if (showControls) 1f else 0f,
@@ -195,6 +251,19 @@ internal fun GalleryImageScreen(
             )
         }
         val actions: @Composable RowScope.() -> Unit = {
+            if (speedSpace > 0f) GalleryVideoSpeedButton(
+                videoSpeed, enabled = active && showControls && enabled,
+                modifier = Modifier.layout { measurable, constraints ->
+                    val button = measurable.measure(constraints)
+                    val width = (button.width * speedSpace).roundToInt()
+                    layout(width, button.height) {
+                        if (width == button.width) button.placeRelativeWithLayer(0, 0) {
+                            val progress = ((videoFraction.value - 0.2f) / 0.6f).coerceIn(0f, 1f)
+                            alpha = progress * progress * (3f - 2f * progress)
+                        }
+                    }
+                },
+            )
             GalleryIconButton(
                 MiuixIcons.Symbol.RotateLeft, R.string.gallery_rotate_screen,
                 enabled = active && showControls && onRotate != null && enabled,
@@ -210,6 +279,14 @@ internal fun GalleryImageScreen(
         }
         val controlHeight = 64.dp
         val controlInsets = WindowInsets.contentSafeDrawing
+        val controls = if (showControls || controlsVisible) {
+            Modifier.graphicsLayer { alpha = controlsAlpha }
+                .then(if (showControls) Modifier else Modifier.semantics { hideFromAccessibility() })
+        } else null
+        val photoModifier = Modifier.fillMaxSize().then(
+            if (landscape) Modifier else Modifier.windowInsetsPadding(controlInsets)
+                .padding(top = controlHeight, bottom = controlHeight + 28.dp),
+        )
         Box(
             Modifier.fillMaxSize()
                 .pointerInput(active) { if (active) detectTapGestures { showControls = !showControls } },
@@ -222,34 +299,37 @@ internal fun GalleryImageScreen(
             ) {
                 HorizontalPager(
                     state = pager,
-                    modifier = Modifier.fillMaxSize().then(
-                        if (landscape) Modifier else Modifier.windowInsetsPadding(controlInsets)
-                            .padding(top = controlHeight, bottom = controlHeight + 28.dp),
-                    ),
+                    modifier = Modifier.fillMaxSize(),
                     beyondViewportPageCount = 2,
                     userScrollEnabled = active && enabled,
                     key = { pages[it].id },
                     overscrollEffect = null,
                 ) { index ->
-                    ZoomableGalleryImage(pages[index], Modifier.fillMaxSize()) { if (active) showControls = !showControls }
+                    val item = pages[index]
+                    if (item.isVideo) {
+                        GalleryVideo(
+                            item, position = videoPosition.takeIf { item.id == image.id }, enabled = active && enabled,
+                            swiping = pager.isScrollInProgress, speed = videoSpeed, sound = videoSound, brightness = videoBrightness,
+                            controls = controls, toolbarHeight = controlHeight,
+                        ) { if (active) showControls = !showControls }
+                    } else ZoomableGalleryImage(item, photoModifier) { if (active) showControls = !showControls }
                 }
             }
             Box(Modifier.matchParentSize().windowInsetsPadding(controlInsets)) {
-                if (showControls || controlsVisible) {
-                    val fade = Modifier.graphicsLayer { alpha = controlsAlpha }
-                        .then(if (showControls) Modifier else Modifier.semantics { hideFromAccessibility() })
+                if (controls != null) {
                     Box(
                         Modifier.align(Alignment.TopCenter).fillMaxWidth().height(controlHeight)
-                            .clipToBounds().then(fade).topBarBlur(toolbarBackdrop.takeIf { blurTop }, style.background),
+                            .clipToBounds().then(controls).topBarBlur(toolbarBackdrop.takeIf { blurTop }, style.background),
                     ) {
                         GalleryDetailTopBar(
                             headerImage.name, savedTime, navigationIcon = back, actions = actions,
                             backdrop = if (blurTop) toolbarBackdrop else backdrop.takeIf { showBackground }, transparentContainer = true,
                             titlePage = pager.currentPage,
+                            titleEndPadding = { 68.dp + 52.dp * speedSpace },
                         )
                     }
                     Box(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(controlHeight).then(fade),
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(controlHeight).then(controls),
                         contentAlignment = Alignment.Center,
                     ) {
                         GalleryContextToolbar(Modifier, backdrop = toolbarBackdrop, content = toolbarActions)
@@ -292,7 +372,7 @@ internal fun GalleryPictureActions(
             scope.launch {
                 try {
                     if (store.saveImageToDocument(albumId, imageId, uri)) {
-                        Toast.makeText(context, R.string.gallery_image_saved, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, if (image.isVideo) R.string.gallery_video_saved else R.string.gallery_image_saved, Toast.LENGTH_SHORT).show()
                     } else failed()
                 } finally {
                     working = false
@@ -354,7 +434,7 @@ internal fun GalleryPictureActions(
                         }
                     }
                 })
-                if (onEdit != null) add(R.string.gallery_edit_photo to onEdit)
+                if (!image.isVideo && onEdit != null) add(R.string.gallery_edit_photo to onEdit)
                 if (onMoved != null && authorizeAlbum != null) {
                     add(R.string.gallery_image_move_to_album to { authorizeOperation { choosingDestination = true } })
                 }
@@ -375,7 +455,7 @@ internal fun GalleryPictureActions(
                 authorizeOperation { deleting = true }
             },
         ),
-        !working && pendingSaveId == null && !choosingDestination,
+        !working && pendingSaveId == null && !choosingDestination && !renaming && !deleting,
     )
 
     if (choosingDestination && onMoved != null && authorizeAlbum != null) {

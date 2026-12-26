@@ -42,7 +42,6 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -56,13 +55,13 @@ import androidx.compose.ui.unit.sp
 import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.HomePostcardColors
-import cn.starlight.meowra.ui.LocalBackgroundCardAlpha
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.MeowraPage
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
 import cn.starlight.meowra.ui.widget.SettingGroup
 import cn.starlight.meowra.ui.widget.SettingRow
 import cn.starlight.meowra.ui.widget.postcardBorder
+import cn.starlight.meowra.ui.widget.settingContainerColor
 import cn.starlight.meowra.ui.widget.withPostcardTint
 import top.yukonga.miuix.kmp.basic.FloatingActionButton as MiuixFloatingActionButton
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -205,7 +204,8 @@ private class SettingsLink(val page: MeowraPage, val summary: Int, val icon: Var
 internal fun SettingsLinks(version: String, navigate: (MeowraPage) -> Unit) {
     val style = LocalMeowraStyle.current
     val colors = style.postcard
-    val secondary = if (style.appearance == Appearance.Material) style.secondaryText else MiuixTheme.colorScheme.onSurfaceVariantSummary
+    val material = if (style.appearance == Appearance.Material) MaterialTheme.colorScheme else null
+    val secondary = material?.onSurfaceVariant ?: MiuixTheme.colorScheme.onSurfaceVariantSummary
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val next = Modifier.size(16.dp).rotate(if (rtl) 180f else 0f)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -218,9 +218,9 @@ internal fun SettingsLinks(version: String, navigate: (MeowraPage) -> Unit) {
                 SettingsLink(MeowraPage.HookSettings, R.string.hook_settings_summary, MiuixIcons.Symbol.OpenWithOtherApp),
             ).chunked(columns)
         }
-        val panel = colors?.photoCard ?: (if (style.background.luminance() < 0.5f) Color(0xFF1A1A1A) else Color.White)
-            .copy(alpha = LocalBackgroundCardAlpha.current)
-        val icon = colors?.accent ?: style.text
+        val panel = colors?.photoCard ?: style.settingContainerColor()
+        val iconBackground = colors?.paper ?: material?.tertiaryContainer ?: style.text.copy(alpha = 0.06f)
+        val icon = colors?.accent ?: material?.onTertiaryContainer ?: style.text
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             rows.forEachIndexed { row, pages ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -240,7 +240,7 @@ internal fun SettingsLinks(version: String, navigate: (MeowraPage) -> Unit) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween) {
                                 Box(Modifier.rotate(if (diagonal != rtl) -6f else 6f).size(38.dp)
-                                    .background(colors?.paper ?: style.text.copy(alpha = 0.06f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                                    .background(iconBackground, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
                                     if (link.drawable != null) Icon(painterResource(link.drawable), null, Modifier.size(23.dp), tint = icon)
                                     else Symbol(checkNotNull(link.icon), null, Modifier.size(23.dp), tint = icon)
                                 }

@@ -3,6 +3,7 @@ package cn.starlight.meowra.util.gallery
 import android.util.Base64
 import android.util.Log
 import java.io.Closeable
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -133,6 +134,54 @@ internal object RootGalleryFiles {
         } catch (exception: Exception) {
             command.close()
             throw exception
+        }
+    }
+
+    fun openVideo(file: File): GalleryVideoFile {
+        val window = ByteArray(512 * 1024)
+        val command = RootCommand("read video", fileScript(file, $$"""
+            check_file "$file" || exit 1
+            /system/bin/stat -c %s "$file" || exit 1
+            while IFS= read -r block; do
+                /system/bin/toybox dd if="$file" bs=$${window.size} skip="$block" count=1 || exit 1
+            done
+            """.trimIndent()))
+        try {
+            val input = DataInputStream(command.input)
+            val length = command.readFileSize(input) ?: throw IOException()
+            command.pauseDeadline()
+            return object : GalleryVideoFile {
+                override val size = length
+                private var current = -1L
+
+                override fun readFully(position: Long, buffer: ByteArray, offset: Int, count: Int) {
+                    if (position < 0 || count < 0 || position > size - count) throw IOException()
+                    var copied = 0
+                    while (copied < count) {
+                        val block = (position + copied) / window.size
+                        if (block != current) {
+                            command.renewDeadline()
+                            command.output.write("$block\n".encodeToByteArray())
+                            command.output.flush()
+                            input.readFully(window, 0, minOf(window.size.toLong(), size - block * window.size).toInt())
+                            command.pauseDeadline()
+                            current = block
+                        }
+                        val start = ((position + copied) % window.size).toInt()
+                        val bytes = minOf(count - copied, window.size - start)
+                        window.copyInto(buffer, offset + copied, start, start + bytes)
+                        copied += bytes
+                    }
+                }
+
+                override fun close() {
+                    window.fill(0)
+                    command.close()
+                }
+            }
+        } catch (error: Exception) {
+            command.close()
+            throw error
         }
     }
 
@@ -410,8 +459,12 @@ internal object RootGalleryFiles {
             }
         }, timeoutSeconds, TimeUnit.SECONDS)
 
+        fun pauseDeadline() {
+            timeout.cancel(false)
+        }
+
         fun renewDeadline() {
-            if (timeout.cancel(false)) timeout = scheduleDeadline()
+            if (timeout.cancel(false) || timeout.isCancelled) timeout = scheduleDeadline()
         }
 
         val input: InputStream get() = process.inputStream

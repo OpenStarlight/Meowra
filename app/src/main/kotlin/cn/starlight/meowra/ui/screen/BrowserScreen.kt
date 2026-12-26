@@ -218,6 +218,17 @@ internal fun BrowserScreen(
         if (first != null && isRouteActive() && session.pendingLookup === pendingLookup) {
             BrowserWarmup.warmDns(first)
             session.prepareFirstPage(context, currentBackground, first)
+            // 只利用列表尚未收完的时间，第二张不能拖住完整结果
+            val second = pendingLookup.secondLink
+            if (second != null && !pendingLookup.result.isCompleted) launch {
+                val url = second.await() ?: return@launch
+                if (session.pendingLookup !== pendingLookup || !isRouteActive() || pendingLookup.result.isCompleted) return@launch
+                BrowserWarmup.warmDns(url)
+                withFrameNanos {}
+                if (session.pendingLookup === pendingLookup && isRouteActive() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    session.prepareNextPage(context, currentBackground, url)
+                }
+            }
         }
         val links = pendingLookup.result.await() ?: if (pendingConfiguration != null && first != null &&
             pages.isEmpty() && session.preparedPage?.hasVisibleContent == true

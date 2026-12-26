@@ -11,6 +11,7 @@ material3 = "1.6.0-alpha03"
 material-color-utilities = "6.1.0"
 miuix = "0.9.5-rc06"
 okhttp = "5.5.1"
+okio = "3.18.1"
 webkit = "1.18.0"
 
 [libraries]
@@ -30,6 +31,7 @@ miuix-nav = { module = "top.yukonga.miuix.kmp:miuix-nav", version.ref = "miuix" 
 miuix-glass = { module = "top.yukonga.miuix.kmp:miuix-glass", version.ref = "miuix" }
 miuix-icons-symbol = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol", version.ref = "miuix" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

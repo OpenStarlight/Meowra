@@ -2,18 +2,64 @@ package cn.starlight.meowra.browser
 
 import android.content.Context
 import android.webkit.CookieManager
-import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import androidx.webkit.WebResourceResponseCompat
 import cn.starlight.meowra.R
 import cn.starlight.meowra.util.encodeUrlPipes
+import kotlinx.coroutines.Dispatchers
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.ResponseBody
+import okio.Buffer
+import okio.Pipe
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.EmptyCoroutineContext
+
+private val imageReaders = Semaphore(2)
+
+private class ImageReadAhead(body: ResponseBody) : InputStream() {
+    private val pipe = Pipe(128L * 1024)
+    private val received = Buffer()
+
+    init {
+        Dispatchers.IO.dispatch(EmptyCoroutineContext) {
+            try {
+                body.use {
+                    val source = it.source()
+                    val buffer = Buffer()
+                    while (true) {
+                        val count = source.read(buffer, 8192L)
+                        if (count < 0) break
+                        pipe.sink.write(buffer, count)
+                    }
+                    pipe.sink.close()
+                }
+            } catch (_: Exception) {
+                pipe.cancel()
+            } finally {
+                imageReaders.release()
+            }
+        }
+    }
+
+    override fun read() = if (pipe.source.read(received, 1) < 0) -1 else received.readByte().toInt() and 255
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (offset < 0 || length < 0 || offset > buffer.size - length) throw IndexOutOfBoundsException()
+        if (length == 0) return 0
+        // 只取已经到达的数据，不等缓冲区填满
+        val count = pipe.source.read(received, length.toLong()).toInt()
+        var copied = 0
+        while (copied < count) copied += received.read(buffer, offset + copied, count - copied)
+        return count
+    }
+
+    override fun close() = pipe.cancel()
+}
 
 internal class BrowserPageRequest(
     val url: String, val startedAt: Long, private val visited: Set<String> = emptySet(),
@@ -21,16 +67,19 @@ internal class BrowserPageRequest(
     private val claimed = AtomicBoolean()
     @Volatile private var cancelled = false
     @Volatile private var call: Call? = null
+    @Volatile private var readAhead: ImageReadAhead? = null
 
     fun cancel() {
         cancelled = true
         call?.cancel()
+        readAhead?.close()
     }
 
     fun responseStream(body: ResponseBody, onImageRead: (() -> Unit)?): InputStream =
         object : FilterInputStream(body.byteStream()) {
             private var remaining = body.contentLength()
             private var pending = onImageRead
+            private var probeReads = if (onImageRead != null && remaining >= 256L * 1024) 2 else 0
 
             private fun consumed(count: Int) {
                 val onComplete = pending ?: return
@@ -42,13 +91,30 @@ internal class BrowserPageRequest(
 
             override fun read() = super.read().also { consumed(if (it < 0) -1 else 1) }
 
-            override fun read(buffer: ByteArray, offset: Int, length: Int) =
-                super.read(buffer, offset, length).also { consumed(it) }
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val count = super.read(buffer, offset, length)
+                consumed(count)
+                // 首块直传，确认两次读取都能接收更多数据时才并行读取
+                if (probeReads > 0 && length > 8192 && count in 1 until length && --probeReads == 0) {
+                    synchronized(this) {
+                        if (!cancelled && pending != null && imageReaders.tryAcquire()) {
+                            val next = ImageReadAhead(body)
+                            readAhead = next
+                            `in` = next
+                            if (cancelled) next.close()
+                        }
+                    }
+                }
+                return count
+            }
 
+            @Synchronized
             override fun close() {
                 try {
+                    if (readAhead != null && pending != null) call?.cancel()
                     super.close()
                 } finally {
+                    readAhead = null
                     call = null
                     consumed(-1)
                 }
@@ -68,12 +134,12 @@ internal class BrowserPageRequest(
         return BrowserPageRequest(target, startedAt, seen)
     }
 
-    fun intercept(
-        context: Context, request: WebResourceRequest, userAgent: String, disableCache: Boolean, refererFix: Boolean,
-        cookieIntercept: Boolean, onImageRead: () -> Unit, onRedirect: (BrowserPageRequest) -> Unit,
+    fun interceptMainGet(
+        context: Context, address: String, requestHeaders: Map<String, String>, userAgent: String,
+        disableCache: Boolean, refererFix: Boolean, cookieIntercept: Boolean,
+        onImageRead: () -> Unit, onRedirect: (BrowserPageRequest) -> Unit,
     ): WebResourceResponse? {
-        if (!request.isForMainFrame || request.method != "GET" || claimed.get()) return null
-        val address = request.url.toString()
+        if (claimed.get()) return null
         val target = address.toHttpUrlOrNull() ?: return null
         if (address != url) {
             val expected = url.toHttpUrlOrNull() ?: return null
@@ -81,7 +147,7 @@ internal class BrowserPageRequest(
         }
         if (target.username.isNotEmpty() || target.password.isNotEmpty() || !claimed.compareAndSet(false, true)) return null
         try {
-            val headers = if (cookieIntercept) request.requestHeaders else request.requestHeaders.toMutableMap().apply {
+            val headers = if (cookieIntercept) requestHeaders else requestHeaders.toMutableMap().apply {
                 val cookies = CookieManager.getInstance()
                 if (cookies.acceptCookie()) cookies.getCookie(target.toString())?.let { put("Cookie", it) }
             }

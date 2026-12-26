@@ -14,7 +14,10 @@ import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -52,6 +55,74 @@ class BrowserNetworkTest {
             assertEquals(-1, input.read())
         }
         assertEquals(1, completed)
+    }
+
+    @Test
+    fun largeImagePreservesBytesAcrossReadSizesAndOffsets() {
+        val bytes = ByteArray(512 * 1024 + 17) { (it * 31 + it / 997).toByte() }
+        val output = ByteArray(bytes.size)
+        val request = BrowserPageRequest(origin.toString(), 0)
+        var completed = 0
+        request.responseStream(bytes.toResponseBody()) { completed++ }.use { input ->
+            var copied = input.read(output, 0, 32 * 1024)
+            assertTrue(copied in 1..8192)
+            assertEquals(0, input.read(output, copied, 0))
+            output[copied++] = input.read().toByte()
+            while (copied < bytes.size) {
+                val count = input.read(output, copied, minOf(32767, bytes.size - copied))
+                assertTrue(count > 0)
+                copied += count
+            }
+            assertEquals(1, completed)
+            assertEquals(-1, input.read())
+        }
+        assertArrayEquals(bytes, output)
+        assertEquals(1, completed)
+    }
+
+    @Test
+    fun cancellationUnblocksAFullImageBuffer() {
+        val full = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val source = object : ForwardingSource(Buffer().write(ByteArray(512 * 1024))) {
+            var readBytes = 0L
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                val count = super.read(sink, byteCount)
+                readBytes += count
+                if (readBytes > 144L * 1024) full.countDown()
+                return count
+            }
+            override fun close() {
+                super.close()
+                closed.countDown()
+            }
+        }
+        val request = BrowserPageRequest(origin.toString(), 0)
+        val body = source.buffer().asResponseBody(contentLength = 512L * 1024)
+        request.responseStream(body) { throw AssertionError("Cancelled image completed") }.use { input ->
+            repeat(2) { assertTrue(input.read(ByteArray(32 * 1024)) > 0) }
+            assertTrue(full.await(3, TimeUnit.SECONDS))
+            request.cancel()
+            assertTrue(closed.await(3, TimeUnit.SECONDS))
+            assertThrows(IOException::class.java) { input.read() }
+        }
+    }
+
+    @Test
+    fun failureDuringReadAheadIsNotReportedAsEof() {
+        val source = object : ForwardingSource(Buffer().write(ByteArray(16384))) {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                val count = super.read(sink, byteCount)
+                if (count < 0) throw IOException("Interrupted image")
+                return count
+            }
+        }
+        val request = BrowserPageRequest(origin.toString(), 0)
+        val body = source.buffer().asResponseBody(contentLength = 512L * 1024)
+        request.responseStream(body) {}.use { input ->
+            repeat(2) { assertEquals(8192, input.read(ByteArray(32 * 1024))) }
+            assertThrows(IOException::class.java) { input.read() }
+        }
     }
 
     @Test

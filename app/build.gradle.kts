@@ -77,6 +77,7 @@ dependencies {
     implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.webkit)
     implementation(libs.okhttp)
+    implementation(libs.okio)
     compileOnly(libs.libxposed.api)
     implementation(libs.libxposed.service)
     implementation(libs.material.color.utilities)

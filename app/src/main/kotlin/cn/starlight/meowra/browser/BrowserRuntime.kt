@@ -585,6 +585,7 @@ internal class BrowserPage(
     }
     val view: WebView by webView
     val hasStarted get() = webView.isInitialized()
+    val isClosed get() = closed.get()
 
     init {
         if (initialUrl == null) webView.value
@@ -649,13 +650,20 @@ internal class BrowserPage(
         }
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (!request.isForMainFrame || request.method != "GET") return null
                 val load = pageRequest ?: return null
-                val response = load.intercept(context, request, userAgent, bypassCache, refererFix, BrowserFeatures.cookies, {
-                    // 图片传输结束就腾出预加载名额，首帧和加载指示器仍由 WebView 回调控制
-                    BrowserFeatures.main.post {
-                        if (!closed.get() && pageRequest === load && navigationUrl == load.url) loadFinished = true
-                    }
-                }) { target ->
+                val address = request.url.toString()
+                val response = load.interceptMainGet(
+                    context, address, request.requestHeaders, userAgent, bypassCache, refererFix, BrowserFeatures.cookies,
+                    onImageRead = {
+                        // WebView 可能补上末尾斜杠或去掉片段，保留实际请求的地址用于核对
+                        BrowserFeatures.main.post {
+                            if (!closed.get() && pageRequest === load &&
+                                (navigationUrl == load.url || navigationUrl?.substringBefore('#') == address.substringBefore('#'))
+                            ) loadFinished = true
+                        }
+                    },
+                ) { target ->
                     BrowserFeatures.main.post {
                         if (!closed.get() && pageRequest === load) {
                             BrowserWarmup.warmDns(target.url)

@@ -156,6 +156,7 @@
     <string name="gallery_video_pause">Pause video</string>
     <string name="gallery_video_seek">Video position</string>
     <string name="gallery_video_long_press_speed">Long-press Speed</string>
+    <string name="gallery_video_long_press_speed_summary">Playback speed when you press and hold a video</string>
     <string name="gallery_video_long_press_off">Disabled</string>
     <string name="gallery_video_mute">Mute video</string>
     <string name="gallery_video_unmute">Unmute video</string>

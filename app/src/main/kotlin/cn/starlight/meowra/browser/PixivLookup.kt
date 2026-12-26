@@ -56,7 +56,7 @@ private fun JsonReader.readPixivOriginal(): String? {
 }
 
 internal suspend fun resolvePixivOriginalLinks(
-    pid: String, userAgent: String, onFirstLink: (String) -> Unit = {},
+    pid: String, userAgent: String, onPreviewLink: (String) -> Unit = {},
 ): List<String>? {
     if (pid.length !in 1..19 || pid.any { it !in '0'..'9' } || (pid.toLongOrNull() ?: 0L) <= 0) return null
     return try {
@@ -83,7 +83,7 @@ internal suspend fun resolvePixivOriginalLinks(
                                 success = if (reader.peek() == JsonToken.STRING) reader.nextString().equals("false", true)
                                 else !reader.nextBoolean()
                                 if (!success) return@browserGet null
-                                originals.firstOrNull()?.let(onFirstLink)
+                                originals.take(2).forEach(onPreviewLink)
                             }
                             "body" -> {
                                 if (hasPages) return@browserGet null
@@ -93,7 +93,7 @@ internal suspend fun resolvePixivOriginalLinks(
                                     ensureActive()
                                     val link = reader.readPixivOriginal() ?: return@browserGet null
                                     originals.add(link)
-                                    if (success && originals.size == 1) onFirstLink(link)
+                                    if (success && originals.size <= 2) onPreviewLink(link)
                                 }
                                 reader.endArray()
                             }

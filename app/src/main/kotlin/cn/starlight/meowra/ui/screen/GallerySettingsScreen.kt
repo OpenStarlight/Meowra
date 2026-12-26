@@ -153,6 +153,7 @@ internal fun GallerySettingsContent(
             },
             selected = GallerySettings.longPressSpeeds.indexOf(settings.longPressSpeed),
             index = 2, count = 5, glassBackdrop = glassBackdrop, icon = MiuixIcons.Symbol.PlaybackSpeed,
+            summary = stringResource(R.string.gallery_video_long_press_speed_summary),
         ) { index -> onSettingsChange(settings.copy(longPressSpeed = GallerySettings.longPressSpeeds[index])) }
         SettingCombo(
             R.string.gallery_storage_position,

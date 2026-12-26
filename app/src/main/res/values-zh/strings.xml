@@ -148,6 +148,7 @@
     <string name="gallery_video_pause">暂停视频</string>
     <string name="gallery_video_seek">视频进度</string>
     <string name="gallery_video_long_press_speed">长按倍速</string>
+    <string name="gallery_video_long_press_speed_summary">视频长按播放的倍速</string>
     <string name="gallery_video_long_press_off">禁用</string>
     <string name="gallery_video_mute">视频静音</string>
     <string name="gallery_video_unmute">取消视频静音</string>

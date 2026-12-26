@@ -35,7 +35,7 @@ internal fun CoroutineScope.browserJsonInput(body: ResponseBody): BufferedInputS
 
 internal suspend fun resolveBrowserJsonLinks(
     url: String, key: String, count: Int, userAgent: String, disableCache: Boolean,
-    onFirstLink: (String) -> Unit = {},
+    onPreviewLink: (String) -> Unit = {},
 ): List<String>? {
     if (count < 1) return null
     return try {
@@ -60,7 +60,7 @@ internal suspend fun resolveBrowserJsonLinks(
                             }
                             !in 200..299 -> return@browserGet null
                         }
-                        browserJsonInput(response.body).use { readBrowserJsonLinks(it, path, count, onFirstLink) }
+                        browserJsonInput(response.body).use { readBrowserJsonLinks(it, path, count, onPreviewLink) }
                     }
                     val location = redirect ?: return@withContext links
                     val redirected = if (location.startsWith('?')) {
@@ -78,7 +78,7 @@ internal suspend fun resolveBrowserJsonLinks(
 }
 
 private fun readBrowserJsonLinks(
-    input: BufferedInputStream, path: List<MatchResult>?, count: Int, onFirstLink: (String) -> Unit,
+    input: BufferedInputStream, path: List<MatchResult>?, count: Int, onPreviewLink: (String) -> Unit,
 ): List<String> {
     val links = mutableListOf<String>()
     // 去掉 UTF-8 BOM，再用数组包住响应以兼容顶层字符串
@@ -94,7 +94,7 @@ private fun readBrowserJsonLinks(
                     val value = reader.nextString()
                     if (part == null) browserJsonHttpUri(value.trim())?.let {
                         links.add(it.toASCIIString())
-                        if (links.size == 1) onFirstLink(links.first())
+                        if (links.size <= 2) onPreviewLink(links.last())
                     }
                 }
                 JsonToken.BEGIN_OBJECT -> {

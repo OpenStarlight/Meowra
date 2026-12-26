@@ -138,44 +138,31 @@ internal object RootGalleryFiles {
     }
 
     fun openVideo(file: File): GalleryVideoFile {
-        val window = ByteArray(512 * 1024)
+        val blockSize = 512 * 1024
         val command = RootCommand("read video", fileScript(file, $$"""
             check_file "$file" || exit 1
             /system/bin/stat -c %s "$file" || exit 1
             while IFS= read -r block; do
-                /system/bin/toybox dd if="$file" bs=$${window.size} skip="$block" count=1 || exit 1
+                /system/bin/toybox dd if="$file" bs=$${blockSize} skip="$block" count=1 || exit 1
             done
             """.trimIndent()))
         try {
             val input = DataInputStream(command.input)
             val length = command.readFileSize(input) ?: throw IOException()
             command.pauseDeadline()
-            return object : GalleryVideoFile {
-                override val size = length
-                private var current = -1L
-
-                override fun readFully(position: Long, buffer: ByteArray, offset: Int, count: Int) {
-                    if (position < 0 || count < 0 || position > size - count) throw IOException()
-                    var copied = 0
-                    while (copied < count) {
-                        val block = (position + copied) / window.size
-                        if (block != current) {
-                            command.renewDeadline()
-                            command.output.write("$block\n".encodeToByteArray())
-                            command.output.flush()
-                            input.readFully(window, 0, minOf(window.size.toLong(), size - block * window.size).toInt())
-                            command.pauseDeadline()
-                            current = block
-                        }
-                        val start = ((position + copied) % window.size).toInt()
-                        val bytes = minOf(count - copied, window.size - start)
-                        window.copyInto(buffer, offset + copied, start, start + bytes)
-                        copied += bytes
-                    }
+            return object : BufferedGalleryVideoFile(length, blockSize) {
+                override fun readBlock(index: Long, length: Int, reuse: ByteArray): ByteArray {
+                    val window = if (reuse.size >= length) reuse else ByteArray(blockSize)
+                    command.renewDeadline()
+                    command.output.write("$index\n".encodeToByteArray())
+                    command.output.flush()
+                    input.readFully(window, 0, length)
+                    command.pauseDeadline()
+                    return window
                 }
 
                 override fun close() {
-                    window.fill(0)
+                    super.close()
                     command.close()
                 }
             }

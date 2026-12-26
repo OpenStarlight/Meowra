@@ -184,7 +184,6 @@ import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Image
 import top.yukonga.miuix.kmp.icon.symbol.Import
 import top.yukonga.miuix.kmp.icon.symbol.More
-import top.yukonga.miuix.kmp.icon.symbol.MoveFile
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.symbol.Symbol
@@ -386,10 +385,9 @@ internal fun GalleryAlbumScreen(
     var coverUri by rememberSaveable(album.id) { mutableStateOf<Uri?>(null) }
     val settingCover = coverAtSelectionStart == album.customCover?.id.orEmpty()
     val filtering = !settingCover && photoQuery.isNotEmpty()
-    var confirmDelete by remember(album.id) { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
-    var pendingMove by remember(album.id) { mutableStateOf<List<GalleryImage>?>(null) }
     var importing by remember { mutableStateOf(false) }
+    var pendingExport by rememberSaveable(album.id) { mutableStateOf<List<String>?>(null) }
+    var savingSelection by remember(album.id) { mutableStateOf(false) }
     var exportJob by remember(album.id) { mutableStateOf<Job?>(null) }
     val exportProgress = remember(album.id) { MutableStateFlow(0 to 0) }
     var importMenuOpen by remember { mutableStateOf(false) }
@@ -403,19 +401,37 @@ internal fun GalleryAlbumScreen(
     val controlsBackdrop = if (artworkBackdrop != null && contentBackdrop != null) {
         remember(artworkBackdrop, contentBackdrop) { LayeredBackdrop(artworkBackdrop, contentBackdrop) }
     } else contentBackdrop ?: artworkBackdrop
-    val exportDirectory = rememberLauncherForActivityResult(OpenDocumentTree()) { directory ->
+    val exportDirectory = rememberLauncherForActivityResult(remember { OpenDocumentTree() }) { directory ->
+        val pending = pendingExport ?: return@rememberLauncherForActivityResult
+        pendingExport = null
         if (directory != null && canUseAlbum()) scope.launch {
             if (exportJob != null) return@launch
-            exportProgress.value = 0 to album.images.size
+            val ids = pending.takeIf { it.isNotEmpty() }
+            savingSelection = ids != null
+            exportProgress.value = 0 to (ids?.size ?: album.images.size)
             exportJob = coroutineContext.job
             try {
-                val exported = store.exportAlbumZip(album.id, directory) { completed, total ->
+                val exported = store.exportAlbum(album.id, directory, ids) { completed, total ->
                     exportProgress.value = completed to total
                 }
-                Toast.makeText(context, if (exported) R.string.gallery_album_exported else R.string.gallery_album_export_failed, Toast.LENGTH_SHORT).show()
+                val message = when {
+                    ids != null -> context.getString(R.string.gallery_images_save_result, exportProgress.value.first, ids.size)
+                    exported -> context.getString(R.string.gallery_album_exported)
+                    else -> context.getString(R.string.gallery_album_export_failed)
+                }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             } finally {
                 exportJob = null
             }
+        }
+    }
+    fun chooseDirectory(ids: List<String>? = null) {
+        if (ids?.isEmpty() == true || pendingExport != null || exportJob != null) return
+        pendingExport = ids.orEmpty()
+        runCatching { exportDirectory.launch(null) }.onFailure {
+            pendingExport = null
+            val message = if (ids == null) R.string.gallery_album_export_failed else R.string.gallery_image_action_failed
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }
     val menuLabels = buildList {
@@ -436,13 +452,7 @@ internal fun GalleryAlbumScreen(
                 coverPhotoId = null
                 coverUri = null
             }
-            R.string.gallery_album_export -> {
-                authorizeOperation {
-                    runCatching { exportDirectory.launch(null) }.onFailure {
-                        Toast.makeText(context, R.string.gallery_album_export_failed, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
+            R.string.gallery_album_export -> authorizeOperation { chooseDirectory() }
             R.string.gallery_image_delete -> authorizeOperation { confirmDeleteAlbum = true }
             else -> Unit
         }
@@ -470,11 +480,20 @@ internal fun GalleryAlbumScreen(
         !filtering && duplicateSearch == null -> photosById
         else -> remember(photoGroups) { photoGroups.asSequence().flatten().associateBy { it.id } }
     }
-    val selectedIds = remember(selection, visibleById) { selection.filterTo(mutableSetOf()) { it in visibleById } }
+    val selectedIds = remember(selecting, selection, visibleById) {
+        if (selecting) selection.filterTo(hashSetOf()) { it in visibleById } else emptySet()
+    }
     val contextPhoto = if (selecting || settingCover) null else contextPhotoId?.let(visibleById::get)
-    val pictureGlassMenu = if (glass) remember(contextPhoto?.id) { GalleryPictureGlassMenu() } else null
+    val actionPhotos = remember(contextPhoto, selectedIds, photoGroups) {
+        when (selectedIds.size) {
+            0 -> listOfNotNull(contextPhoto)
+            1 -> listOfNotNull(visibleById[selectedIds.first()])
+            else -> photoGroups.asSequence().flatten().filter { it.id in selectedIds }.take(selectedIds.size).toList()
+        }
+    }
+    val pictureGlassMenu = if (glass) remember(contextPhoto?.id, selectedIds, importing) { GalleryPictureGlassMenu() } else null
     val longPressPhoto: (String) -> Unit = { id ->
-        if (active && !deleting) {
+        if (active) {
             if (selecting) {
                 if (id !in selection) selection = selection + id
             } else contextPhotoId = id
@@ -641,7 +660,7 @@ internal fun GalleryAlbumScreen(
                     }
                 }
             } else {
-                if (active && !deleting && reorder.draggedId == null && store.storageLocation != GalleryStorageLocation.Hidden) {
+                if (active && reorder.draggedId == null && store.storageLocation != GalleryStorageLocation.Hidden) {
                     val entries = remember(photoGroups, duplicateSearch) {
                         if (duplicateSearch == null) photoGroups.single() else buildList<GalleryImage?> {
                             photoGroups.forEach { group ->
@@ -668,7 +687,7 @@ internal fun GalleryAlbumScreen(
                         .then(if (settingCover) Modifier.selectableGroup() else Modifier)
                         .galleryGridReorder(
                             reorder,
-                            enabled = active && !deleting && !settingCover && !filtering && duplicateSearch == null && album.images.size > 1,
+                            enabled = active && !settingCover && !filtering && duplicateSearch == null && album.images.size > 1,
                             contentPadding = gridPadding,
                             onLongPress = longPressPhoto,
                             canDragImmediately = { if (selecting) it in selectedIds else it == contextPhotoId },
@@ -703,7 +722,7 @@ internal fun GalleryAlbumScreen(
                                 .then(if (selecting || settingCover || contextPhoto != null) Modifier.semantics { selected = checked } else Modifier),
                             6.dp,
                             onClick = {
-                                if (active && !deleting) {
+                                if (active) {
                                     val anchor = contextPhoto?.id?.takeIf { it != photo.id }
                                     when {
                                         settingCover -> coverPhotoId = photo.id
@@ -780,35 +799,19 @@ internal fun GalleryAlbumScreen(
             ) { header() }
         }
         GalleryToolbarTransition(
-            selecting to contextPhoto,
+            selecting || contextPhoto != null,
             Modifier.align(Alignment.BottomCenter).windowInsetsPadding(albumInsets.only(WindowInsetsSides.Horizontal)),
-            contentKey = { (multiSelect, photo) -> if (multiSelect) true else photo?.id },
-        ) { (multiSelect, photo) ->
-            if (multiSelect) {
-                val enabled = active && selecting && selectedIds.isNotEmpty() && !deleting && pendingMove == null
-                GalleryContextToolbar(Modifier.padding(bottom = toolbarBottomPadding), compact = true, backdrop = controlsBackdrop) {
-                    GalleryImageAction(
-                        GalleryPictureAction(MiuixIcons.Symbol.MoveFile, R.string.gallery_image_move) {
-                            authorizeOperation {
-                                pendingMove = photoGroups.asSequence().flatten().filter { it.id in selectedIds }.toList()
-                            }
-                        },
-                        enabled && !importing,
-                    )
-                    GalleryImageAction(
-                        GalleryPictureAction(MiuixIcons.Symbol.Delete, R.string.gallery_image_delete) {
-                            authorizeOperation { confirmDelete = true }
-                        },
-                        enabled,
-                    )
-                }
-            } else if (photo != null) {
-                GalleryPictureActions(store, album.id, photo, onDeleted = {
-                    if (contextPhotoId == photo.id) closeActions()
-                }, onEdit = { onEditImage(photo) }, authorizeOperation = authorizeOperation, canUseAlbum = canUseAlbum) { actions, enabled ->
+            contentKey = { it },
+        ) { visible ->
+            if (visible) {
+                GalleryPictureActions(
+                    store, album.id, actionPhotos, onRemoved = closeActions, onEdit = onEditImage,
+                    authorizeAlbum = authorizeAlbum, authorizeOperation = authorizeOperation, canUseAlbum = canUseAlbum,
+                    canMove = !importing, onSaveSelection = ::chooseDirectory,
+                ) { actions, enabled ->
                     GalleryContextToolbar(Modifier.padding(bottom = toolbarBottomPadding), backdrop = controlsBackdrop) {
                         actions.forEach {
-                            GalleryPictureToolbarAction(it, active && contextPhoto?.id == photo.id && enabled, pictureGlassMenu)
+                            GalleryPictureToolbarAction(it, active && enabled && exportJob == null && pendingExport == null, pictureGlassMenu)
                         }
                     }
                 }
@@ -834,7 +837,7 @@ internal fun GalleryAlbumScreen(
                 }
             }
         }
-        GalleryPictureGlassPopup(pictureGlassMenu, controlsBackdrop, active && contextPhoto != null)
+        GalleryPictureGlassPopup(pictureGlassMenu, controlsBackdrop, active && actionPhotos.isNotEmpty())
     }
 
     if (active && searchDialogOpen) {
@@ -864,45 +867,12 @@ internal fun GalleryAlbumScreen(
         }
     }
     if (active) exportJob?.let { job ->
-        GalleryExportProgressDialog(exportProgress) { job.cancel() }
+        GalleryExportProgressDialog(exportProgress, savingSelection) { job.cancel() }
     }
     if (active && confirmDeleteAlbum) {
         GalleryAlbumDeleteDialog(store, album, onDismiss = { confirmDeleteAlbum = false }, onDeleted = onBack,
             authorizeOperation = { action -> if (canUseAlbum()) action() },
         )
-    }
-    pendingMove?.let { images ->
-        GalleryMoveDialog(
-            store, album.id, images, authorizeAlbum, canUseAlbum,
-            onDismiss = { pendingMove = null }, onMoved = closeActions,
-        )
-    }
-    if (confirmDelete) {
-        MeowraActionDialog(
-            stringResource(R.string.gallery_delete_selected),
-            onDismiss = { if (!deleting) confirmDelete = false },
-            confirmLabel = stringResource(R.string.gallery_image_delete),
-            canConfirm = selectedIds.isNotEmpty() && !deleting,
-            destructive = true,
-            onConfirm = {
-                if (canUseAlbum()) {
-                    deleting = true
-                    scope.launch {
-                        try {
-                            if (store.deleteImages(album.id, selectedIds)) {
-                                confirmDelete = false
-                                closeActions()
-                            } else Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show()
-                        } finally {
-                            deleting = false
-                        }
-                    }
-                }
-            },
-        ) {
-            Text(pluralStringResource(R.plurals.gallery_delete_selected_message, selectedIds.size, selectedIds.size),
-                color = style.text, style = style.body)
-        }
     }
 }
 

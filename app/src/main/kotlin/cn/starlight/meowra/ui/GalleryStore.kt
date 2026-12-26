@@ -16,6 +16,7 @@ import android.system.Os
 import android.util.Base64
 import android.util.Log
 import android.webkit.MimeTypeMap
+import androidx.collection.MutableObjectIntMap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.core.graphics.createBitmap
@@ -72,14 +73,26 @@ internal data class GalleryAlbum(
     val sensitive: Boolean = false,
     val isPrivate: Boolean = false,
 ) {
-    val images = if (imageOrder.isEmpty()) {
-        if (imagesInStorageOrder.none { it.pinned }) imagesInStorageOrder else imagesInStorageOrder.sortedByDescending { it.pinned }
+    val images: List<GalleryImage> = if (imageOrder.isEmpty()) {
+        if (imagesInStorageOrder.none { it.pinned }) imagesInStorageOrder else buildList(imagesInStorageOrder.size) {
+            imagesInStorageOrder.filterTo(this) { it.pinned }
+            imagesInStorageOrder.filterNotTo(this) { it.pinned }
+        }
     } else {
-        val positions = imageOrder.withIndex().associate { it.value to it.index }
-        imagesInStorageOrder.sortedWith(compareByDescending<GalleryImage> { it.pinned }.thenBy { positions[it.id] ?: -1 })
+        // 置顶和普通项分别按已有顺序计数排列，未列入顺序的新图排在各组最前面
+        val positions = MutableObjectIntMap<String>(imageOrder.size)
+        imageOrder.forEachIndexed { index, id -> positions[id] = index + 1 }
+        val groupSize = imageOrder.size + 1
+        val ends = IntArray(groupSize * 2)
+        fun slot(image: GalleryImage) = (if (image.pinned) 0 else groupSize) + positions.getOrDefault(image.id, 0)
+        for (image in imagesInStorageOrder) ends[slot(image)]++
+        for (i in 1 until ends.size) ends[i] += ends[i - 1]
+        imagesInStorageOrder.toMutableList().apply {
+            for (image in imagesInStorageOrder.asReversed()) this[--ends[slot(image)]] = image
+        }
     }
-    val cover = customCover ?: coverImageId?.let { id -> imagesInStorageOrder.find { it.id == id } }
-        ?: imagesInStorageOrder.lastOrNull()
+    val coverSource = coverImageId?.let { id -> imagesInStorageOrder.find { it.id == id } }
+    val cover = customCover ?: coverSource ?: imagesInStorageOrder.lastOrNull()
 }
 
 internal const val GalleryCoverAspect = 0.65f
@@ -533,21 +546,19 @@ internal class GalleryStore(context: Context) {
         }
     }
 
-    suspend fun setPinned(albumId: String, imageId: String, pinned: Boolean): Boolean = access(false) {
+    suspend fun setImageFlags(
+        albumId: String, imageIds: Set<String>, pinned: Boolean? = null, sensitive: Boolean? = null,
+    ): Boolean = access(false) {
         updateAlbum(albumId) { album ->
-            if (album.images.none { it.id == imageId }) return@updateAlbum null
-            album.copy(imagesInStorageOrder = album.imagesInStorageOrder.map {
-                if (it.id == imageId) it.copy(pinned = pinned) else it
-            })
-        }
-    }
-
-    suspend fun setSensitive(albumId: String, imageId: String, sensitive: Boolean): Boolean = access(false) {
-        updateAlbum(albumId) { album ->
-            if (album.images.none { it.id == imageId }) return@updateAlbum null
-            album.copy(imagesInStorageOrder = album.imagesInStorageOrder.map {
-                if (it.id == imageId) it.copy(sensitive = sensitive) else it
-            })
+            if (imageIds.isEmpty()) return@updateAlbum null
+            var matched = 0
+            val images = album.imagesInStorageOrder.map { image ->
+                if (image.id !in imageIds) image else {
+                    matched++
+                    image.copy(pinned = pinned ?: image.pinned, sensitive = sensitive ?: image.sensitive)
+                }
+            }
+            if (matched == imageIds.size) album.copy(imagesInStorageOrder = images) else null
         }
     }
 
@@ -572,8 +583,6 @@ internal class GalleryStore(context: Context) {
             })
         }
     }
-
-    suspend fun deleteImage(albumId: String, imageId: String): Boolean = deleteImages(albumId, setOf(imageId))
 
     suspend fun deleteImages(albumId: String, imageIds: Set<String>): Boolean = access(false) {
         val album = state.value.orEmpty().firstOrNull { it.id == albumId } ?: return@access false
@@ -669,63 +678,93 @@ internal class GalleryStore(context: Context) {
         GalleryDuplicates(groups, candidates.size - hashes.size)
     }
 
-    suspend fun exportAlbumZip(albumId: String, directoryUri: Uri, onProgress: (completed: Int, total: Int) -> Unit): Boolean {
+    suspend fun exportAlbum(
+        albumId: String, directoryUri: Uri, selectedIds: List<String>?, onProgress: (completed: Int, total: Int) -> Unit,
+    ): Boolean = access(false, readOnly = true) {
+        val album = albums.find { it.id == albumId } ?: return@access false
+        // 整册导出为 ZIP，多选保存按显示顺序逐个写入原文件
+        val images = if (selectedIds == null) album.imagesInStorageOrder else {
+            val byId = album.images.associateBy { it.id }
+            selectedIds.map { byId[it] ?: return@access false }
+        }
+        if (images.isEmpty() || !DocumentsContract.isTreeUri(directoryUri)) return@access false
         val caller = currentCoroutineContext()
-        return access(false, readOnly = true) {
-            val album = state.value.orEmpty().find { it.id == albumId } ?: return@access false
-            val images = album.imagesInStorageOrder
-            if (images.isEmpty() || !DocumentsContract.isTreeUri(directoryUri)) return@access false
-            onProgress(0, images.size)
+        onProgress(0, images.size)
+        caller.ensureActive()
+        val directoryId = DocumentsContract.getTreeDocumentId(directoryUri)
+        val directory = DocumentsContract.buildDocumentUriUsingTree(directoryUri, directoryId)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(directoryUri, directoryId)
+        val names = GalleryExportNames()
+        resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+            val column = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                caller.ensureActive()
+                val name = cursor.getString(column) ?: continue
+                if (selectedIds != null || name.endsWith(".zip", ignoreCase = true)) names.reserve(name)
+            }
+        } ?: return@access false
+
+        fun writeDocument(name: String, mime: String, write: (OutputStream) -> Unit) {
             caller.ensureActive()
-            val directoryId = DocumentsContract.getTreeDocumentId(directoryUri)
-            val directory = DocumentsContract.buildDocumentUriUsingTree(directoryUri, directoryId)
-            val children = DocumentsContract.buildChildDocumentsUriUsingTree(directoryUri, directoryId)
-            val names = GalleryExportNames()
-            resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
-                val column = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                while (cursor.moveToNext()) {
-                    caller.ensureActive()
-                    val name = cursor.getString(column) ?: continue
-                    if (name.endsWith(".zip", ignoreCase = true)) names.reserve(name)
-                }
-            } ?: return@access false
-            caller.ensureActive()
-            val filename = names.unique(album.name, "zip", "album")
-            val destination = DocumentsContract.createDocument(resolver, directory, "application/zip", filename) ?: return@access false
+            val target = DocumentsContract.createDocument(resolver, directory, mime, name) ?: throw IOException()
             var finished = false
             try {
                 caller.ensureActive()
-                val output = resolver.openOutputStream(destination, "w") ?: return@access false
-                output.use {
-                    caller.ensureActive()
-                    GalleryZip(output, caller).use { archive ->
-                        var completed = 0
-                        fun add(image: GalleryImage, input: InputStream) {
-                            input.use { archive.add(image, it) }
-                            caller.ensureActive()
-                            onProgress(++completed, images.size)
-                        }
-                        if (storageLocation == GalleryStorageLocation.Hidden) {
-                            RootGalleryFiles.readFiles(images.map { it.file }) { file, raw ->
-                                caller.ensureActive()
-                                val image = images[completed]
-                                if (image.file != file) throw IOException()
-                                add(image, if (image.encrypted) GalleryEncryption.open(raw) else raw)
-                            }
-                            if (completed != images.size) throw IOException()
-                        } else for (image in images) {
-                            caller.ensureActive()
-                            add(image, openGalleryImage(image))
-                        }
-                    }
-                }
+                val output = resolver.openOutputStream(target, "w") ?: throw IOException()
+                output.use(write)
                 caller.ensureActive()
                 finished = true
-                true
             } finally {
-                if (!finished) runCatching { DocumentsContract.deleteDocument(resolver, destination) }
+                if (!finished) runCatching { DocumentsContract.deleteDocument(resolver, target) }
             }
         }
+
+        fun readImages(write: (GalleryImage, InputStream) -> Unit) {
+            var completed = 0
+            fun read(image: GalleryImage, input: InputStream) {
+                input.use { write(image, it) }
+                onProgress(++completed, images.size)
+            }
+            if (storageLocation == GalleryStorageLocation.Hidden) {
+                RootGalleryFiles.readFiles(images.map { it.file }) { file, raw ->
+                    caller.ensureActive()
+                    val image = images[completed]
+                    if (image.file != file) throw IOException()
+                    read(image, if (image.encrypted) GalleryEncryption.open(raw) else raw)
+                }
+                if (completed != images.size) throw IOException()
+            } else {
+                val folder = imageDirectory
+                for (image in images) {
+                    caller.ensureActive()
+                    if (galleryChild(folder, image.file.name) != image.file) throw IOException()
+                    read(image, openGalleryImage(image))
+                }
+            }
+        }
+
+        if (selectedIds == null) {
+            writeDocument(names.unique(album.name, "zip", "album"), "application/zip") { output ->
+                GalleryZip(output, caller).use { archive -> readImages(archive::add) }
+            }
+        } else {
+            val buffer = ByteArray(128 * 1024)
+            readImages { image, input ->
+                val name = names.unique(image.name.substringBeforeLast('.'), image.originalExtension, "image")
+                writeDocument(name, image.mime) { output ->
+                    var written = 0L
+                    while (true) {
+                        caller.ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        written += count
+                    }
+                    if (written == 0L) throw IOException()
+                }
+            }
+        }
+        true
     }
 
     private suspend fun <T> access(
@@ -766,7 +805,7 @@ internal class GalleryStore(context: Context) {
                     if ((storageLocation == GalleryStorageLocation.Storage) != (storage.observer != null)) refreshSharedImages()
                     val indexed = storage.sizes.images
                     if (indexed != null && albums.none { it.imagesInStorageOrder === indexed }) storage.sizes.reset()
-                    runCatching { GalleryThumbnailCache.update(application, storageLocation, albums) }
+                    runCatching { GalleryThumbnailCache.update(application, storageLocation, albums, before) }
                         .onFailure { Log.w("GalleryThumbnailCache", "Thumbnail cache update failed", it) }
                 }
             }

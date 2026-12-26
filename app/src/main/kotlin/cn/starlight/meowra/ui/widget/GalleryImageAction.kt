@@ -121,17 +121,19 @@ internal data class GalleryPictureAction(
     val icon: VariableSymbol,
     val label: Int,
     val selected: Boolean = false,
-    val options: List<Pair<Int, () -> Unit>> = emptyList(),
+    val enabled: Boolean = true,
+    val options: List<Pair<Int, (() -> Unit)?>> = emptyList(),
     val onClick: () -> Unit,
 )
 
 @Composable
 internal fun RowScope.GalleryPictureToolbarAction(
     action: GalleryPictureAction,
-    enabled: Boolean,
+    toolbarEnabled: Boolean,
     glassMenu: GalleryPictureGlassMenu?,
     canAct: () -> Boolean = { true },
 ) {
+    val enabled = toolbarEnabled && action.enabled
     if (action.options.isEmpty()) {
         GalleryImageAction(action.copy(onClick = { if (canAct()) action.onClick() }), enabled)
         return
@@ -148,9 +150,10 @@ internal fun RowScope.GalleryPictureToolbarAction(
     var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) { if (!enabled) expanded = false }
     val select: (Int) -> Unit = { index ->
-        if (expanded) {
+        val execute = action.options.getOrNull(index)?.second
+        if (expanded && execute != null) {
             expanded = false
-            if (enabled && canAct()) action.options[index].second()
+            if (enabled && canAct()) execute()
         }
     }
     GalleryImageAction(action.copy(onClick = { if (canAct()) expanded = true }), enabled, popup = {
@@ -160,9 +163,9 @@ internal fun RowScope.GalleryPictureToolbarAction(
                 popupPositionProvider = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Above),
             ) {
                 DropdownMenuGroup(MenuDefaults.groupShape(index = 0, count = 1), border = LocalMeowraStyle.current.postcard?.border) {
-                    action.options.forEachIndexed { index, (label, _) ->
+                    action.options.forEachIndexed { index, (label, execute) ->
                         DropdownMenuItem(
-                            onClick = { select(index) }, text = { Text(stringResource(label)) },
+                            onClick = { select(index) }, text = { Text(stringResource(label)) }, enabled = execute != null,
                             shape = MenuDefaults.itemShape(index = index, count = action.options.size).shape,
                         )
                     }
@@ -174,8 +177,11 @@ internal fun RowScope.GalleryPictureToolbarAction(
                 alignment = PopupPositionProvider.Align.End,
             ) {
                 MeowraListPopupColumn {
-                    action.options.forEachIndexed { index, (label, _) ->
-                        DropdownImpl(stringResource(label), action.options.size, false, index, onSelectedIndexChange = select)
+                    action.options.forEachIndexed { index, (label, execute) ->
+                        DropdownImpl(
+                            stringResource(label), action.options.size, false, index,
+                            enabled = execute != null, onSelectedIndexChange = select,
+                        )
                     }
                 }
             }
@@ -217,8 +223,8 @@ internal fun BoxScope.GalleryPictureGlassPopup(
         modifier = Modifier.postcardBorder(GlassPopupDefaults.CornerRadius), visuals = meowraPopupVisuals(),
     ) {
         action.options.forEach { (label, execute) ->
-            GlassPopupItem(stringResource(label), enabled = menu.expanded && enabled, onClick = {
-                if (menu.expanded && enabled && canAct()) {
+            GlassPopupItem(stringResource(label), enabled = menu.expanded && enabled && execute != null, onClick = {
+                if (menu.expanded && enabled && execute != null && canAct()) {
                     menu.close()
                     execute()
                 }

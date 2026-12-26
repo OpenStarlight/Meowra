@@ -527,7 +527,10 @@ internal fun MeowraScreen(
     var requestedTab by remember(pager) { mutableStateOf<Int?>(null) }
     val albumGridState = rememberLazyGridState()
     val windowSize = LocalWindowInfo.current.containerSize
-    val photoSize = (windowSize.width / 4).coerceIn(192, 384).let { IntSize(it, it) }
+    val photoSize = (windowSize.width / 4).let { width ->
+        val edge = if (width <= 192) 192 else ((width + 9) / 10 * 10).coerceAtMost(384)
+        IntSize(edge, edge)
+    }
     val albumColumns = with(LocalDensity.current) {
         remember(fullPostcardTheme, fontScale) {
             if (fullPostcardTheme) GridCells.Adaptive(128.dp * fontScale.coerceIn(1f, 1.5f)) else GridCells.Fixed(3)

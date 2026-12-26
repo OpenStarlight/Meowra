@@ -53,16 +53,20 @@ internal fun BrowserDownloadProgressDialog(progress: Float?) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun GalleryExportProgressDialog(progress: StateFlow<Pair<Int, Int>>, onCancel: () -> Unit) {
+internal fun GalleryExportProgressDialog(progress: StateFlow<Pair<Int, Int>>, savingSelection: Boolean, onCancel: () -> Unit) {
     val (completed, total) = progress.collectAsState().value
     var cancelling by remember { mutableStateOf(false) }
+    val title = when {
+        savingSelection -> if (cancelling) R.string.gallery_images_save_cancelling else R.string.gallery_images_saving
+        else -> if (cancelling) R.string.gallery_album_export_cancelling else R.string.gallery_album_exporting
+    }
     MeowraProgressDialog(
-        label = stringResource(if (cancelling) R.string.gallery_album_export_cancelling else R.string.gallery_album_exporting),
+        label = stringResource(title),
         value = stringResource(R.string.gallery_album_export_progress, completed, total),
         progress = completed.toFloat() / total.coerceAtLeast(1),
     ) {
         val style = LocalMeowraStyle.current
-        val label = stringResource(R.string.gallery_album_export_cancel)
+        val label = stringResource(if (savingSelection) R.string.gallery_images_save_cancel else R.string.gallery_album_export_cancel)
         val cancel = {
             cancelling = true
             onCancel()

@@ -210,13 +210,16 @@ private class GalleryVideoPlayer(
                 media.setOnPreparedListener {
                     if (closed) return@setOnPreparedListener
                     try {
-                        if (it.videoWidth > 0 && it.videoHeight > 0) {
-                            aspect = it.videoWidth.toFloat() / it.videoHeight
+                        val width = it.videoWidth
+                        val height = it.videoHeight
+                        if (width > 0 && height > 0) {
+                            aspect = width.toFloat() / height
                         } else if (it.trackInfo.none { track -> track.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO }) {
                             close(failed = true)
                             return@setOnPreparedListener
                         }
-                        if (it.duration > 0) duration = it.duration
+                        val length = it.duration
+                        if (length > 0) duration = length
                         if (position.intValue in 1 until duration) {
                             seeking = true
                             it.seekTo(position.intValue.toLong(), MediaPlayer.SEEK_CLOSEST)
@@ -354,10 +357,10 @@ private class GalleryVideoPlayer(
 
 @Composable
 internal fun GalleryVideo(
-    image: GalleryImage, position: MutableIntState?, enabled: Boolean, swiping: Boolean, speed: MutableFloatState,
+    image: GalleryImage, foreground: Boolean, position: MutableIntState?, enabled: Boolean, swiping: Boolean, speed: MutableFloatState,
     sound: GalleryVideoSound, brightness: MutableFloatState, controls: Modifier?, toolbarHeight: Dp, onTap: () -> Unit,
 ) {
-    val poster = rememberGalleryBitmap(image, IntSize(1280, 1280))
+    val poster = rememberGalleryBitmap(image, IntSize(1280, 1280), foreground)
     val playWhenReady = rememberSaveable(image.id, position != null) { mutableStateOf(true) }
     if (position == null) {
         if (poster != null) Image(remember(poster) { poster.asImageBitmap() }, image.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -701,7 +704,7 @@ private fun GalleryVideoControls(
             if (playing) R.string.gallery_video_pause else R.string.gallery_video_play, onToggle,
         )
         Text(
-            DateUtils.formatElapsedTime(elapsed / 1000L), Modifier.widthIn(max = 64.dp),
+            remember(elapsed / 1000) { DateUtils.formatElapsedTime(elapsed / 1000L) }, Modifier.widthIn(max = 64.dp),
             color = Color.White, style = timeStyle, autoSize = timeSize, maxLines = 1,
         )
         val label = stringResource(R.string.gallery_video_seek)
@@ -762,7 +765,8 @@ private fun GalleryVideoControls(
             })
         }
         Text(
-            if (duration > 0) DateUtils.formatElapsedTime((duration / 1000L).coerceAtLeast(1)) else stringResource(R.string.gallery_video_time_unknown),
+            if (duration > 0) remember(duration) { DateUtils.formatElapsedTime((duration / 1000L).coerceAtLeast(1)) }
+            else stringResource(R.string.gallery_video_time_unknown),
             Modifier.widthIn(max = 64.dp), color = Color.White.copy(alpha = 0.85f), style = timeStyle, autoSize = timeSize, maxLines = 1,
         )
         GalleryVideoButton(

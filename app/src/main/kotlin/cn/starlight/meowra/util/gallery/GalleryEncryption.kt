@@ -171,20 +171,16 @@ internal object GalleryEncryption {
             val length = payload - blocks * overhead
             if (length <= (blocks - 1) * blockBytes) throw IOException()
 
-            return object : GalleryVideoFile {
-                override val size = length
-                private var current = -1L
-                private var block = ByteArray(0)
+            return object : BufferedGalleryVideoFile(length, blockBytes) {
+                private val record = ByteArray(minOf(length, blockBytes.toLong()).toInt() + overhead)
 
                 init {
-                    decrypt(blocks)
+                    decrypt(blocks, 0)
                 }
 
-                private fun decrypt(sequence: Long): ByteArray {
+                private fun decrypt(sequence: Long, count: Int): ByteArray {
                     val start = minOf(sequence * blockBytes, size)
-                    val count = minOf(size - start, blockBytes.toLong()).toInt()
-                    val record = ByteArray(count + overhead)
-                    input.readFully(envelope.size + start + sequence * overhead, record)
+                    input.readFully(envelope.size + start + sequence * overhead, record, 0, count + overhead)
                     if (ByteBuffer.wrap(record).int != count) throw IOException()
                     return try {
                         blockCipher(Cipher.DECRYPT_MODE, key, sequence, count).doFinal(record, Int.SIZE_BYTES, count + tagBytes)
@@ -193,26 +189,13 @@ internal object GalleryEncryption {
                     }
                 }
 
-                override fun readFully(position: Long, buffer: ByteArray, offset: Int, count: Int) {
-                    if (position < 0 || count < 0 || position > size - count) throw IOException()
-                    var copied = 0
-                    while (copied < count) {
-                        val sequence = (position + copied) / blockBytes
-                        if (sequence != current) {
-                            val next = decrypt(sequence)
-                            block.fill(0)
-                            block = next
-                            current = sequence
-                        }
-                        val start = ((position + copied) % blockBytes).toInt()
-                        val bytes = minOf(count - copied, block.size - start)
-                        block.copyInto(buffer, offset + copied, start, start + bytes)
-                        copied += bytes
-                    }
+                override fun readBlock(index: Long, length: Int, reuse: ByteArray): ByteArray {
+                    reuse.fill(0)
+                    return decrypt(index, length)
                 }
 
                 override fun close() {
-                    block.fill(0)
+                    super.close()
                     input.close()
                 }
             }

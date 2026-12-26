@@ -1,6 +1,5 @@
 package cn.starlight.meowra.ui.screen
 
-import android.content.ClipData
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
@@ -63,6 +62,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
@@ -92,7 +92,7 @@ import cn.starlight.meowra.ui.widget.rememberGalleryBitmap
 import cn.starlight.meowra.ui.widget.topBarBlur
 import cn.starlight.meowra.util.SystemUtil
 import cn.starlight.meowra.util.galleryFitWidthZoom
-import cn.starlight.meowra.util.galleryShareUri
+import cn.starlight.meowra.util.galleryShareIntent
 import java.util.Date
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -135,31 +135,39 @@ internal fun GalleryImageScreen(
     onBack: () -> Unit,
 ) {
     var initialOrder by rememberSaveable(albumId, initialImageId) {
-        val ids = if (duplicateSearch == null) images.map { it.id } else {
-            duplicateSearch.groups(images.associateBy { it.id }).flatten().map { it.id }
-        }
-        val anchor = ids.indexOf(initialImageId)
-        val order = if (duplicateSearch != null && anchor < 0) {
-            ids + initialImageId
-        } else if (duplicateSearch == null && randomBrowse && anchor >= 0) {
-            ids.subList(0, anchor).shuffled() + ids[anchor] + ids.subList(anchor + 1, ids.size).shuffled()
+        val ids = if (duplicateSearch == null) {
+            images.mapTo(ArrayList(images.size)) { it.id }
         } else {
-            ids
+            val result = ArrayList<String>()
+            duplicateSearch.groups(images.associateBy { it.id }).forEach { group -> group.mapTo(result) { it.id } }
+            if (initialImageId !in result) result.add(initialImageId)
+            result
         }
-        mutableStateOf(ArrayList(order))
+        if (duplicateSearch == null && randomBrowse) {
+            val anchor = ids.indexOf(initialImageId)
+            if (anchor >= 0) {
+                ids.subList(0, anchor).shuffle()
+                ids.subList(anchor + 1, ids.size).shuffle()
+            }
+        }
+        mutableStateOf(ids)
     }
     val pages = remember(images, initialOrder, duplicateSearch) {
-        val remaining = images.associateByTo(LinkedHashMap()) { it.id }
-        val ordered = initialOrder.mapNotNull(remaining::remove)
-        if (duplicateSearch != null) ordered else ordered + remaining.values
+        val order = initialOrder
+        if (images.size == order.size && images.indices.all { images[it].id == order[it] }) return@remember images
+        val remaining = images.associateByTo(LinkedHashMap(images.size)) { it.id }
+        val ordered = order.mapNotNullTo(ArrayList(order.size), remaining::remove)
+        if (duplicateSearch == null) ordered.addAll(remaining.values)
+        ordered
     }
     LaunchedEffect(active, pages.isEmpty()) {
         if (active && pages.isEmpty()) onBack()
     }
-    val pager = rememberPagerState(initialPage = pages.indexOfFirst { it.id == initialImageId }.coerceAtLeast(0)) { pages.size }
+    val initialPage = remember(pages, initialImageId) { pages.indexOfFirst { it.id == initialImageId }.coerceAtLeast(0) }
+    val pager = rememberPagerState(initialPage = initialPage) { pages.size }
     val image = pages.getOrNull(pager.settledPage) ?: pages.lastOrNull() ?: return
     val headerImage = pages.getOrNull(pager.currentPage) ?: image
-    val editedPage = editedImageId?.let { id -> pages.indexOfFirst { it.id == id } }
+    val editedPage = remember(pages, editedImageId) { editedImageId?.let { id -> pages.indexOfFirst { it.id == id } } }
     val editedImageShown by rememberUpdatedState(onEditedImageShown)
     LaunchedEffect(active, editedImageId, editedPage) {
         if (active && editedPage != null) {
@@ -241,7 +249,7 @@ internal fun GalleryImageScreen(
     val glassMenu = if (glass) remember(image.id) { GalleryPictureGlassMenu() } else null
     val canAct = { !pager.isScrollInProgress && pages.getOrNull(pager.settledPage)?.id == image.id }
     GalleryPictureActions(
-        store, albumId, image, onDeleted = onBack, onEdit = { onEdit(image) }, onMoved = onBack,
+        store, albumId, listOf(image), onRemoved = onBack, onEdit = onEdit,
         authorizeAlbum = authorizeAlbum, authorizeOperation = authorizeOperation, canUseAlbum = canUseAlbum,
     ) { pictureActions, enabled ->
         val back: @Composable () -> Unit = {
@@ -306,13 +314,14 @@ internal fun GalleryImageScreen(
                     overscrollEffect = null,
                 ) { index ->
                     val item = pages[index]
+                    val foreground = index == pager.currentPage
                     if (item.isVideo) {
                         GalleryVideo(
-                            item, position = videoPosition.takeIf { item.id == image.id }, enabled = active && enabled,
+                            item, foreground, position = videoPosition.takeIf { item.id == image.id }, enabled = active && enabled,
                             swiping = pager.isScrollInProgress, speed = videoSpeed, sound = videoSound, brightness = videoBrightness,
                             controls = controls, toolbarHeight = controlHeight,
                         ) { if (active) showControls = !showControls }
-                    } else ZoomableGalleryImage(item, photoModifier) { if (active) showControls = !showControls }
+                    } else ZoomableGalleryImage(item, photoModifier, foreground) { if (active) showControls = !showControls }
                 }
             }
             Box(Modifier.matchParentSize().windowInsetsPadding(controlInsets)) {
@@ -345,34 +354,40 @@ internal fun GalleryImageScreen(
 internal fun GalleryPictureActions(
     store: GalleryStore,
     albumId: String,
-    image: GalleryImage,
-    onDeleted: () -> Unit = {},
-    onEdit: (() -> Unit)? = null,
-    onMoved: (() -> Unit)? = null,
-    authorizeAlbum: ((GalleryAlbum, () -> Unit) -> Unit)? = null,
-    authorizeOperation: (() -> Unit) -> Unit = { it() },
-    canUseAlbum: () -> Boolean = { true },
+    images: List<GalleryImage>,
+    onRemoved: () -> Unit,
+    onEdit: (GalleryImage) -> Unit,
+    authorizeAlbum: (GalleryAlbum, () -> Unit) -> Unit,
+    authorizeOperation: (() -> Unit) -> Unit,
+    canUseAlbum: () -> Boolean,
+    canMove: Boolean = true,
+    onSaveSelection: ((List<String>) -> Unit)? = null,
     content: @Composable (List<GalleryPictureAction>, Boolean) -> Unit,
 ) {
-    val appearance = LocalMeowraStyle.current.appearance
-    val material = appearance == Appearance.Material
+    val material = LocalMeowraStyle.current.appearance == Appearance.Material
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var working by remember(image.id) { mutableStateOf(false) }
-    var renaming by remember(image.id) { mutableStateOf(false) }
-    var deleting by remember(image.id) { mutableStateOf(false) }
-    var choosingDestination by remember(image.id) { mutableStateOf(false) }
+    val image = images.singleOrNull()
+    val ids = remember(images) { images.mapTo(linkedSetOf()) { it.id } }
+    val pinned = images.isNotEmpty() && images.all { it.pinned }
+    val sensitive = images.isNotEmpty() && images.all { it.sensitive }
+    var working by remember { mutableStateOf(false) }
+    var renaming by remember(image?.id) { mutableStateOf(false) }
+    var deleting by remember(ids) { mutableStateOf(false) }
+    var pendingMove by remember { mutableStateOf<List<GalleryImage>?>(null) }
     val failed = { Toast.makeText(context, R.string.gallery_image_action_failed, Toast.LENGTH_SHORT).show() }
     var pendingSaveId by rememberSaveable { mutableStateOf<String?>(null) }
-    val saveDocument = rememberLauncherForActivityResult(CreateDocument(image.mime)) { uri ->
+    val createDocument = remember(image?.mime) { CreateDocument(image?.mime ?: "application/octet-stream") }
+    val saveDocument = rememberLauncherForActivityResult(createDocument) { uri ->
         val imageId = pendingSaveId
         pendingSaveId = null
-        if (uri != null && canUseAlbum()) {
+        if (uri != null && imageId != null && canUseAlbum()) {
             working = true
             scope.launch {
                 try {
                     if (store.saveImageToDocument(albumId, imageId, uri)) {
-                        Toast.makeText(context, if (image.isVideo) R.string.gallery_video_saved else R.string.gallery_image_saved, Toast.LENGTH_SHORT).show()
+                        val message = if (image?.isVideo == true) R.string.gallery_video_saved else R.string.gallery_image_saved
+                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                     } else failed()
                 } finally {
                     working = false
@@ -380,24 +395,26 @@ internal fun GalleryPictureActions(
             }
         }
     }
+    fun updateFlags(pinned: Boolean? = null, sensitive: Boolean? = null) {
+        authorizeOperation {
+            working = true
+            scope.launch {
+                try {
+                    if (!store.setImageFlags(albumId, ids, pinned, sensitive)) failed()
+                } finally {
+                    working = false
+                }
+            }
+        }
+    }
+    val move: (() -> Unit)? = if (canMove) ({ authorizeOperation { pendingMove = images } }) else null
     content(
         listOf(
             GalleryPictureAction(
-                MiuixIcons.Symbol.Pin, if (image.pinned) R.string.gallery_image_unpin else R.string.gallery_image_pin,
-                selected = image.pinned,
-            ) {
-                authorizeOperation {
-                    working = true
-                    scope.launch {
-                        try {
-                            if (!store.setPinned(albumId, image.id, !image.pinned)) failed()
-                        } finally {
-                            working = false
-                        }
-                    }
-                }
-            },
-            GalleryPictureAction(MiuixIcons.Symbol.Edit, R.string.gallery_image_rename) {
+                MiuixIcons.Symbol.Pin, if (pinned) R.string.gallery_image_unpin else R.string.gallery_image_pin,
+                selected = pinned,
+            ) { updateFlags(pinned = !pinned) },
+            GalleryPictureAction(MiuixIcons.Symbol.Edit, R.string.gallery_image_rename, enabled = image != null) {
                 authorizeOperation { renaming = true }
             },
             GalleryPictureAction(MiuixIcons.Symbol.Share, R.string.gallery_image_share) {
@@ -405,14 +422,8 @@ internal fun GalleryPictureActions(
                     working = true
                     scope.launch {
                         try {
-                            val uri = galleryShareUri(context, image)
-                            val share = Intent(Intent.ACTION_SEND).apply {
-                                type = image.mime
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                clipData = ClipData.newRawUri(image.name, uri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(share, null))
+                            val share = galleryShareIntent(context, images)
+                            if (canUseAlbum()) context.startActivity(Intent.createChooser(share, null))
                         } catch (error: Exception) {
                             if (error is CancellationException) throw error
                             failed()
@@ -425,7 +436,9 @@ internal fun GalleryPictureActions(
             GalleryPictureAction(MiuixIcons.Symbol.More, R.string.gallery_image_more, options = buildList {
                 add(R.string.gallery_image_save_to_album to {
                     authorizeOperation {
-                        if (!working && pendingSaveId == null) {
+                        if (image == null) {
+                            onSaveSelection?.invoke(ids.toList())
+                        } else if (!working && pendingSaveId == null) {
                             pendingSaveId = image.id
                             runCatching { saveDocument.launch(image.name) }.onFailure {
                                 pendingSaveId = null
@@ -434,37 +447,26 @@ internal fun GalleryPictureActions(
                         }
                     }
                 })
-                if (!image.isVideo && onEdit != null) add(R.string.gallery_edit_photo to onEdit)
-                if (onMoved != null && authorizeAlbum != null) {
-                    add(R.string.gallery_image_move_to_album to { authorizeOperation { choosingDestination = true } })
-                }
-                add((if (image.sensitive) R.string.gallery_image_unmark_sensitive else R.string.gallery_image_mark_sensitive) to {
-                    authorizeOperation {
-                        working = true
-                        scope.launch {
-                            try {
-                                if (!store.setSensitive(albumId, image.id, !image.sensitive)) failed()
-                            } finally {
-                                working = false
-                            }
-                        }
-                    }
+                if (image?.isVideo != true) add(R.string.gallery_edit_photo to image?.let { { onEdit(it) } })
+                add(R.string.gallery_image_move_to_album to move)
+                add((if (sensitive) R.string.gallery_image_unmark_sensitive else R.string.gallery_image_mark_sensitive) to {
+                    updateFlags(sensitive = !sensitive)
                 })
             }) {},
             GalleryPictureAction(MiuixIcons.Symbol.Delete, R.string.gallery_image_delete) {
                 authorizeOperation { deleting = true }
             },
         ),
-        !working && pendingSaveId == null && !choosingDestination && !renaming && !deleting,
+        images.isNotEmpty() && !working && pendingSaveId == null && pendingMove == null && !renaming && !deleting,
     )
 
-    if (choosingDestination && onMoved != null && authorizeAlbum != null) {
+    pendingMove?.let { moving ->
         GalleryMoveDialog(
-            store, albumId, listOf(image), authorizeAlbum, canUseAlbum,
-            onDismiss = { choosingDestination = false }, onMoved = onMoved,
+            store, albumId, moving, authorizeAlbum, canUseAlbum,
+            onDismiss = { pendingMove = null }, onMoved = onRemoved,
         )
     }
-    if (renaming) {
+    if (renaming && image != null) {
         val field = rememberTextFieldState(image.name)
         val name = field.text.toString().trim()
         MeowraActionDialog(
@@ -490,17 +492,18 @@ internal fun GalleryPictureActions(
     }
     if (deleting) {
         MeowraActionDialog(
-            title = stringResource(R.string.gallery_image_delete), confirmLabel = stringResource(R.string.gallery_image_delete), canConfirm = !working,
+            title = stringResource(if (image == null) R.string.gallery_delete_selected else R.string.gallery_image_delete),
+            confirmLabel = stringResource(R.string.gallery_image_delete), canConfirm = !working && ids.isNotEmpty(),
             destructive = true,
-            onDismiss = { deleting = false },
+            onDismiss = { if (!working) deleting = false },
             onConfirm = {
                 if (canUseAlbum()) {
                     working = true
                     scope.launch {
                         try {
-                            if (store.deleteImage(albumId, image.id)) {
+                            if (store.deleteImages(albumId, ids)) {
                                 deleting = false
-                                onDeleted()
+                                onRemoved()
                             } else failed()
                         } finally {
                             working = false
@@ -509,15 +512,17 @@ internal fun GalleryPictureActions(
                 }
             },
         ) {
-            val message = stringResource(R.string.gallery_image_delete_message, image.name)
+            val message = if (image == null) pluralStringResource(R.plurals.gallery_delete_selected_message, ids.size, ids.size)
+            else stringResource(R.string.gallery_image_delete_message, image.name)
             if (material) Text(message) else MiuixText(message)
         }
     }
 }
 
 @Composable
-private fun ZoomableGalleryImage(image: GalleryImage, modifier: Modifier, onTap: () -> Unit) {
+private fun ZoomableGalleryImage(image: GalleryImage, modifier: Modifier, foreground: Boolean, onTap: () -> Unit) {
     var zoomOverride by remember(image.id) { mutableStateOf<Float?>(null) }
+    val zoomed by remember(image.id) { derivedStateOf { (zoomOverride ?: 1f) > 1f } }
     var translation by remember(image.id) { mutableStateOf(Offset.Zero) }
     val currentOnTap by rememberUpdatedState(onTap)
 
@@ -526,9 +531,7 @@ private fun ZoomableGalleryImage(image: GalleryImage, modifier: Modifier, onTap:
         val height = constraints.maxHeight
         if (width == 0 || height == 0) return@BoxWithConstraints
         val viewport = IntSize(width, height)
-        val photo = rememberGalleryBitmap(
-            image, viewport, zoomed = (zoomOverride ?: 1f) > 1f,
-        )
+        val photo = rememberGalleryBitmap(image, viewport, foreground, zoomed)
         val ratio = photo?.let { it.width.toFloat() / it.height } ?: 1f
         val fittedWidth = minOf(width.toFloat(), height * ratio)
         val fittedHeight = minOf(height.toFloat(), width / ratio)

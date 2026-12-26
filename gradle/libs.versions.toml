@@ -3,6 +3,7 @@ agp = "9.5.3"
 kotlin = "2.5.0"
 activity = "1.13.1"
 biometric = "1.4.0"
+collection = "1.7.0"
 compose = "1.14.0-alpha03"
 exifinterface = "1.4.2"
 junit = "4.13.2"
@@ -17,6 +18,7 @@ webkit = "1.18.0"
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+androidx-collection = { module = "androidx.collection:collection", version.ref = "collection" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui", version.ref = "compose" }
 androidx-compose-foundation = { module = "androidx.compose.foundation:foundation", version.ref = "compose" }
 androidx-compose-material3 = { module = "androidx.compose.material3:material3", version.ref = "material3" }

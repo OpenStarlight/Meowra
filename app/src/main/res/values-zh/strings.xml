@@ -97,7 +97,7 @@
     <string name="gallery_delete">删除相册</string>
     <string name="gallery_delete_message">删除「%1$s」及其中的所有图片和视频？</string>
     <string name="gallery_choose_album">选择相册</string>
-    <string name="gallery_album_empty">暂无图片或视频</string>
+    <string name="gallery_album_empty">暂无内容</string>
     <string name="gallery_album_save_failed">相册保存失败</string>
     <string name="gallery_album_cleanup_pending">更改已保存。旧文件尚未清理</string>
     <string name="gallery_import">导入</string>
@@ -143,6 +143,10 @@
     <string name="gallery_image_delete_message">删除「%1$s」？</string>
     <string name="gallery_image_action_failed">操作失败</string>
     <string name="gallery_image_saved">图片已保存</string>
+    <string name="gallery_images_saving">正在保存选中项…</string>
+    <string name="gallery_images_save_cancel">取消保存</string>
+    <string name="gallery_images_save_cancelling">正在取消保存…</string>
+    <string name="gallery_images_save_result">已保存 %1$d / %2$d 项</string>
     <string name="gallery_video">视频</string>
     <string name="gallery_video_play">播放视频</string>
     <string name="gallery_video_pause">暂停视频</string>
@@ -156,12 +160,12 @@
     <string name="gallery_video_volume">音量 %1$d%%</string>
     <string name="gallery_video_rewind">快退 15 秒</string>
     <string name="gallery_video_forward">快进 15 秒</string>
-    <string name="gallery_video_audio_unavailable">暂时无法开启视频声音</string>
+    <string name="gallery_video_audio_unavailable">无法开启声音</string>
     <string name="gallery_video_speed">播放倍速</string>
     <string name="gallery_video_speed_value">%1$s×</string>
     <string name="gallery_video_speed_custom">自定义倍速</string>
     <string name="gallery_video_speed_hint">可输入 0.25 至 4，最多两位小数</string>
-    <string name="gallery_video_speed_unsupported">当前视频不支持该倍速，已保留原倍速</string>
+    <string name="gallery_video_speed_unsupported">当前视频不支持该倍速。已保留原倍速</string>
     <string name="gallery_video_failed">无法播放此视频</string>
     <string name="gallery_video_saved">视频已保存</string>
     <string name="gallery_video_time_unknown">--:--</string>

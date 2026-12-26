@@ -108,8 +108,11 @@ class GalleryPrivateShareProvider : ContentProvider() {
     companion object {
         private val shares = ConcurrentHashMap<Uri, Share>()
 
-        internal fun createUri(context: Context, image: GalleryImage): Uri {
+        internal fun pruneExpired() {
             shares.entries.removeIf { !it.value.isActive }
+        }
+
+        internal fun createUri(context: Context, image: GalleryImage): Uri {
             return Uri.Builder().scheme("content").authority("${context.packageName}.gallery-private")
                 .appendPath(UUID.randomUUID().toString()).build().also {
                     shares[it] = Share(image, SystemClock.elapsedRealtime() + 5 * 60 * 1000L)

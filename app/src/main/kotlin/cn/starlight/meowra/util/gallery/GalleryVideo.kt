@@ -12,6 +12,42 @@ internal interface GalleryVideoFile : Closeable {
     fun readFully(position: Long, buffer: ByteArray, offset: Int = 0, count: Int = buffer.size)
 }
 
+// 播放器常在文件头尾或相邻块之间来回读，只保留最近两块
+internal abstract class BufferedGalleryVideoFile(
+    final override val size: Long, private val blockSize: Int,
+) : GalleryVideoFile {
+    private val buffers = Array(2) { ByteArray(0) }
+    private val indices = longArrayOf(-1L, -1L)
+    private var recent = 0
+
+    protected abstract fun readBlock(index: Long, length: Int, reuse: ByteArray): ByteArray
+
+    final override fun readFully(position: Long, buffer: ByteArray, offset: Int, count: Int) {
+        if (position < 0 || count < 0 || position > size - count || offset < 0 || offset > buffer.size - count) throw IOException()
+        var copied = 0
+        while (copied < count) {
+            val index = (position + copied) / blockSize
+            val slot = if (indices[recent] == index) recent else 1 - recent
+            if (indices[slot] != index) {
+                val length = minOf(size - index * blockSize, blockSize.toLong()).toInt()
+                indices[slot] = -1L
+                buffers[slot] = readBlock(index, length, buffers[slot])
+                if (buffers[slot].size < length) throw IOException()
+                indices[slot] = index
+            }
+            recent = slot
+            val start = ((position + copied) % blockSize).toInt()
+            val bytes = minOf(count - copied, blockSize - start)
+            buffers[slot].copyInto(buffer, offset + copied, start, start + bytes)
+            copied += bytes
+        }
+    }
+
+    override fun close() {
+        buffers.forEach { it.fill(0) }
+    }
+}
+
 // 普通文件直接交给系统播放器，私密和隐蔽文件按需读取指定位置
 internal fun GalleryImage.videoSource(): MediaDataSource? {
     val raw = if (RootGalleryFiles.contains(file)) RootGalleryFiles.openVideo(file) else {

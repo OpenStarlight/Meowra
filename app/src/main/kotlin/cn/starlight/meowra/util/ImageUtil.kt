@@ -1,6 +1,8 @@
 package cn.starlight.meowra.util
 
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -19,12 +21,14 @@ import cn.starlight.meowra.util.gallery.RootGalleryFiles
 import cn.starlight.meowra.util.gallery.videoMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 class GalleryFileProvider : FileProvider()
@@ -40,13 +44,37 @@ internal fun pruneGalleryShares(context: Context) {
     File(context.cacheDir, "gallery-share").listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
 }
 
-internal suspend fun galleryShareUri(context: Context, image: GalleryImage): Uri = withContext(Dispatchers.IO) {
-    val file = image.file
-    if (image.encrypted || (image.isVideo && RootGalleryFiles.contains(file))) {
-        return@withContext GalleryPrivateShareProvider.createUri(context, image)
-    }
+internal suspend fun galleryShareIntent(context: Context, images: List<GalleryImage>): Intent = withContext(Dispatchers.IO) {
+    val first = images.first()
+    val multiple = images.size > 1
     val authority = "${context.packageName}.gallery"
-    if (!RootGalleryFiles.contains(file)) return@withContext FileProvider.getUriForFile(context, authority, file, image.name)
+    GalleryPrivateShareProvider.pruneExpired()
+    val uris = images.mapTo(ArrayList<Uri>(images.size)) { image ->
+        ensureActive()
+        when {
+            image.encrypted -> GalleryPrivateShareProvider.createUri(context, image)
+            !RootGalleryFiles.contains(image.file) -> FileProvider.getUriForFile(context, authority, image.file, image.name)
+            multiple || image.isVideo -> GalleryPrivateShareProvider.createUri(context, image)
+            else -> shareHiddenImage(context, authority, image)
+        }
+    }
+    Intent(if (multiple) Intent.ACTION_SEND_MULTIPLE else Intent.ACTION_SEND).apply {
+        type = when {
+            images.all { it.mime == first.mime } -> first.mime
+            images.all { it.isVideo } -> "video/*"
+            images.none { it.isVideo } -> "image/*"
+            else -> "*/*"
+        }
+        if (multiple) putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris) else putExtra(Intent.EXTRA_STREAM, uris.first())
+        clipData = ClipData.newRawUri(first.name, uris.first()).apply {
+            for (i in 1 until uris.size) addItem(ClipData.Item(uris[i]))
+        }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+}
+
+private suspend fun shareHiddenImage(context: Context, authority: String, image: GalleryImage): Uri {
+    val file = image.file
     val directory = File(context.cacheDir, "gallery-share")
     if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) throw IOException()
     pruneGalleryShares(context)
@@ -55,8 +83,8 @@ internal suspend fun galleryShareUri(context: Context, image: GalleryImage): Uri
         openGalleryFile(file).use { input ->
             copy.outputStream().use { if (input.copyTo(it) == 0L) throw IOException() }
         }
-        ensureActive()
-        FileProvider.getUriForFile(context, authority, copy, image.name)
+        currentCoroutineContext().ensureActive()
+        return FileProvider.getUriForFile(context, authority, copy, image.name)
     } catch (error: Exception) {
         copy.delete()
         throw error
@@ -131,12 +159,25 @@ internal fun decodeImageBitmap(
         val edge = if (tileSize == null) maxOf(maxSize, fitHeight ?: 0) else 2 * maxOf(tileSize.width, tileSize.height)
         val time = if (fitWidth && tileSize == null) 0L else -1L
         val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            getScaledFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, edge, edge)
+            // 按填满卡片需要的长边抽帧，缺少尺寸信息时沿用原上限
+            val target = if (tileSize == null) edge else runCatching {
+                val width = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: return@runCatching edge
+                val height = extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: return@runCatching edge
+                if (width <= 0 || height <= 0) return@runCatching edge
+                val rotated = tileSize.width != tileSize.height && when (extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)) {
+                    "90", "270" -> true
+                    else -> false
+                }
+                val scale = if (rotated) tileSize.previewScale(height, width) else tileSize.previewScale(width, height)
+                ceil(maxOf(width, height) * scale).toInt().coerceIn(1, edge)
+            }.getOrDefault(edge)
+            getScaledFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, target, target)
         } else getFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
         if (frame == null) return@videoMetadata null
         val scale = tileSize?.previewScale(frame.width, frame.height)
             ?: minOf(1f, edge.toFloat() / maxOf(frame.width, frame.height))
         val area = tileSize?.centerCrop(frame.width, frame.height)
+        if (scale == 1f && (area == null || area.width() == frame.width && area.height() == frame.height)) return@videoMetadata frame
         val bitmap = Bitmap.createBitmap(
             frame, area?.left ?: 0, area?.top ?: 0, area?.width() ?: frame.width, area?.height() ?: frame.height,
             Matrix().apply { setScale(scale, scale) }, true,

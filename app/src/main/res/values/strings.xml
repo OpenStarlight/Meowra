@@ -105,7 +105,7 @@
     <string name="gallery_delete">Delete album</string>
     <string name="gallery_delete_message">Delete “%1$s” and all its photos and videos?</string>
     <string name="gallery_choose_album">Choose an album</string>
-    <string name="gallery_album_empty">No photos or videos yet</string>
+    <string name="gallery_album_empty">No contents yet</string>
     <string name="gallery_album_save_failed">Could not save the album</string>
     <string name="gallery_album_cleanup_pending">Changes saved. Old files are still awaiting cleanup</string>
     <string name="gallery_import">Import</string>
@@ -151,6 +151,10 @@
     <string name="gallery_image_delete_message">Delete「%1$s」?</string>
     <string name="gallery_image_action_failed">Could not perform the action</string>
     <string name="gallery_image_saved">Image saved</string>
+    <string name="gallery_images_saving">Saving selected items…</string>
+    <string name="gallery_images_save_cancel">Cancel saving</string>
+    <string name="gallery_images_save_cancelling">Cancelling save…</string>
+    <string name="gallery_images_save_result">Saved %1$d of %2$d items</string>
     <string name="gallery_video">Video</string>
     <string name="gallery_video_play">Play video</string>
     <string name="gallery_video_pause">Pause video</string>
@@ -164,12 +168,12 @@
     <string name="gallery_video_volume">Volume %1$d%%</string>
     <string name="gallery_video_rewind">−15 s</string>
     <string name="gallery_video_forward">+15 s</string>
-    <string name="gallery_video_audio_unavailable">Unable to turn on sound right now</string>
+    <string name="gallery_video_audio_unavailable">Could not turn on sound</string>
     <string name="gallery_video_speed">Playback Speed</string>
     <string name="gallery_video_speed_value">%1$s×</string>
     <string name="gallery_video_speed_custom">Custom speed</string>
     <string name="gallery_video_speed_hint">Enter a speed from 0.25 to 4, with up to two decimal places</string>
-    <string name="gallery_video_speed_unsupported">This video does not support that speed. Kept the previous speed.</string>
+    <string name="gallery_video_speed_unsupported">This video does not support that speed. Kept the previous speed</string>
     <string name="gallery_video_failed">Unable to play this video</string>
     <string name="gallery_video_saved">Video saved</string>
     <string name="gallery_video_time_unknown">--:--</string>

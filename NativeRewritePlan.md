@@ -154,7 +154,8 @@
 
 - [app/build.gradle.kts](app/build.gradle.kts) 已通过 `externalNativeBuild` 接入 [native/CMakeLists.txt](native/CMakeLists.txt) 并启用 Prefab。`app/` 是唯一的 Android 模块。沿用仓库根目录的 `native/`，早期讨论中的 `app/src/main/cpp/` 草图已由该结构取代。
 - [版本目录](gradle/libs.versions.toml) 锁定 AGP 9.5.3、Kotlin 2.5.0、NDK 28.2.13676358、CMake 3.22.1。工程使用 JDK 21、C++23、最低 API 26、目标 API 37、编译平台 37.2。后续版本以构建脚本为准。
-- [Meowra.cpp](native/src/Meowra.cpp) 当前只实现 `JNI_OnLoad`，返回 `JNI_VERSION_1_6`。现有业务没有接入下列原生算法。新增普通源码放 `native/src/` 并在 `meowra` 目标显式登记，产物为 `libmeowra.so`。带 Prefab 的 AAR 走版本目录、Gradle 和 CMake 的 `find_package`、`target_link_libraries`。先核对供应方式、版本、许可证和安全维护情况，不能假定每个候选库都提供 Prefab。
+- [Meowra.cpp](native/src/Meowra.cpp) 负责 JNI 核心流程，当前只实现 `JNI_OnLoad`，返回 `JNI_VERSION_1_6`。后续在这里统一初始化和注册 JNI 方法，由 `Bridge/` 转换各调用的参数、转发给对应功能并返回结果。`Feature/<功能名>/` 放具体实现，`Util/` 放通用工具。现有业务没有接入下列原生算法。
+- 新增源码放 `native/src/` 并在 `meowra` 目标显式登记，产物为 `libmeowra.so`。带 Prefab 的 AAR 走版本目录、Gradle 和 CMake 的 `find_package`、`target_link_libraries`。先核对供应方式、版本、许可证和安全维护情况，不能假定每个候选库都提供 Prefab。
 - [VS 预设](native/CMakePresets.json) 的 ARM64 Debug 用于编辑。Gradle 为各配置和 ABI 准备 Prefab 路径。VS 的 `apk` 和「全部生成」会触发 Gradle，只有明确要求检验时再构建。开发入口见 [README](README.md)。不自行更改构建号。
 - 发布前对照原 APK 的 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64`，检查原生依赖、64 位设备的 16 KiB 页兼容、Release 混淆后的 JNI 入口和包体增量。32 位目标须验证超过 2 GiB 的文件偏移。[Android ABI](https://developer.android.com/ndk/guides/abis)、[页大小兼容](https://developer.android.com/guide/practices/page-sizes)、[Bionic 大文件说明](https://android.googlesource.com/platform/bionic/+/main/docs/32-bit-abi.md)
 

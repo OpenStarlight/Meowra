@@ -79,7 +79,9 @@
 
 选择「文件 → 打开 → 文件夹」，打开 `native/`，选择 `Android ARM64 · Debug` 预设。在「解决方案资源管理器」切到「CMake 目标视图」即可查看 `meowra`。选择「全部生成」会调用 Gradle 构建调试版 APK，ARM64 预设仅用于编辑配置，不限制 APK 支持的架构。
 
-新增源文件时更新 [CMakeLists.txt](native/CMakeLists.txt)。使用带 Prefab 的 AAR 时，在 `app` 中声明 Gradle 依赖，再通过 CMake 的 `find_package` 和 `target_link_libraries` 引用。新增或升级这类依赖后，先从项目根目录运行上面的 Gradle 调试版构建命令，再在 VS 中删除 CMake 缓存并重新配置。
+在「文件夹视图」中可以浏览完整的 [src 目录](native/src/)，包括预留的功能目录。各目录的分工见[原生改造计划](NativeRewritePlan.md#engineering)。新增源文件时更新 [CMakeLists.txt](native/CMakeLists.txt)。
+
+使用带 Prefab 的 AAR 时，在 `app` 中声明 Gradle 依赖，再通过 CMake 的 `find_package` 和 `target_link_libraries` 引用。新增或升级这类依赖后，先从项目根目录运行上面的 Gradle 调试版构建命令，再在 VS 中删除 CMake 缓存并重新配置。
 
 遇到问题或有改进建议，欢迎到 [GitHub Issues](https://github.com/OpenStarlight/Meowra/issues) 反馈。
 

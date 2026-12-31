@@ -24,6 +24,7 @@ elseif(DEFINED CACHE{CMAKE_FIND_ROOT_PATH})
 endif()
 
 add_library(meowra SHARED src/Meowra.cpp)
+target_include_directories(meowra PRIVATE src)
 set_target_properties(meowra PROPERTIES
     CXX_STANDARD 23
     CXX_STANDARD_REQUIRED ON
@@ -33,6 +34,8 @@ set_target_properties(meowra PROPERTIES
 )
 
 if(MEOWRA_VISUAL_STUDIO)
+    get_target_property(meowraSources meowra SOURCES)
+    source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${meowraSources})
     set_property(TARGET meowra PROPERTY EXCLUDE_FROM_ALL TRUE)
     add_custom_target(apk ALL
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/../gradlew.bat" :app:assembleDebug

@@ -1,9 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1...3.29)
 
-if(MEOWRA_VISUAL_STUDIO)
-    include(cmake/VisualStudio.cmake)
-endif()
-
 project(Meowra LANGUAGES CXX)
 
 if(NOT ANDROID)
@@ -23,8 +19,18 @@ elseif(DEFINED CACHE{CMAKE_FIND_ROOT_PATH})
     file(GENERATE OUTPUT "${prefabRoots}" CONTENT "$CACHE{CMAKE_FIND_ROOT_PATH}")
 endif()
 
-add_library(meowra SHARED src/Meowra.cpp)
+add_library(meowra SHARED
+    src/Meowra.cpp
+    src/Bridge/NativeBridge.cpp
+    src/Bridge/NativeBridge.h
+    src/Feature/ImageCodec/ImageCodec.cpp
+    src/Feature/ImageCodec/ImageCodec.h
+    src/Feature/ImageCodec/JpegThumbnail.cpp
+    src/Feature/ImageCodec/JpegThumbnail.h
+)
 target_include_directories(meowra PRIVATE src)
+target_link_options(meowra PRIVATE "-Wl,--exclude-libs,ALL")
+include(cmake/Jpeg.cmake)
 set_target_properties(meowra PROPERTIES
     CXX_STANDARD 23
     CXX_STANDARD_REQUIRED ON
@@ -34,6 +40,9 @@ set_target_properties(meowra PROPERTIES
 )
 
 if(MEOWRA_VISUAL_STUDIO)
+    # VS 的 Android 解析器只认到 C++20，Clang 以最后的 C++23 选项为准
+    set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "-std=c++20;${CMAKE_CXX23_STANDARD_COMPILE_OPTION}")
+    target_compile_options(meowra PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/cmake/IntelliSense.h")
     get_target_property(meowraSources meowra SOURCES)
     source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${meowraSources})
     set_property(TARGET meowra PROPERTY EXCLUDE_FROM_ALL TRUE)

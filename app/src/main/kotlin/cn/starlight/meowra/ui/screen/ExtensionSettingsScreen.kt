@@ -3,8 +3,8 @@ package cn.starlight.meowra.ui.screen
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import cn.starlight.meowra.R
-import cn.starlight.meowra.ui.GallerySettings
-import cn.starlight.meowra.ui.LocalGallerySettings
+import cn.starlight.meowra.gallery.GallerySettings
+import cn.starlight.meowra.gallery.LocalGallerySettings
 import cn.starlight.meowra.ui.widget.SettingGroup
 import cn.starlight.meowra.ui.widget.SettingRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons

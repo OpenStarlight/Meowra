@@ -55,7 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.starlight.meowra.R
 import cn.starlight.meowra.browser.BrowserWarmup
-import cn.starlight.meowra.browser.extractPixivPid
+import cn.starlight.meowra.browser.network.extractPixivPid
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.HomePostcardColors
 import cn.starlight.meowra.ui.LocalBackgroundCardAlpha

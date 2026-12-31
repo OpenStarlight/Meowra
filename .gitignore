@@ -1,6 +1,11 @@
 .gradle/
 .kotlin/
 **/build/
+/app/src/test/
+/app/src/androidTest/
+/benchmark/
+/native/test/
+/native/tests/
 .idea/
 *.iml
 local.properties

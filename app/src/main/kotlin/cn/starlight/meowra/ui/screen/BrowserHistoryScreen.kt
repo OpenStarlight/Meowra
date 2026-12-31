@@ -50,8 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.starlight.meowra.R
-import cn.starlight.meowra.browser.BrowserHistory
 import cn.starlight.meowra.browser.BrowserWarmup
+import cn.starlight.meowra.browser.history.BrowserHistory
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.LocalBackgroundCardAlpha
 import cn.starlight.meowra.ui.LocalMeowraStyle

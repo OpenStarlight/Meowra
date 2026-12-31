@@ -37,6 +37,7 @@ private val projectReferences = listOf(
         ProjectReference("Okio", "Square, Inc.", "Apache-2.0", "https://github.com/lysine-dev/okio"),
         ProjectReference("Kotlin", "JetBrains and Kotlin contributors", "Apache-2.0", "https://github.com/JetBrains/kotlin"),
         ProjectReference("kotlinx.coroutines", "JetBrains Team and contributors", "Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines"),
+        ProjectReference("libjpeg-turbo", "The libjpeg-turbo Project", "IJG · BSD-3-Clause", "https://github.com/libjpeg-turbo/libjpeg-turbo"),
         ProjectReference("MaterialKolor", "Jordon de Hoog", "MIT", "https://github.com/jordond/materialkolor"),
         ProjectReference("Material Color Utilities", "Google", "Apache-2.0", "https://github.com/material-foundation/material-color-utilities"),
         ProjectReference("libxposed API", "libxposed", "Apache-2.0", "https://github.com/libxposed/api"),

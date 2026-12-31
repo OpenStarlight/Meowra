@@ -94,9 +94,9 @@ import cn.starlight.meowra.browser.BrowserSettings
 import cn.starlight.meowra.browser.BrowserSource
 import cn.starlight.meowra.browser.BrowserWarmup
 import cn.starlight.meowra.browser.copyBrowserFrame
+import cn.starlight.meowra.gallery.GalleryAlbum
+import cn.starlight.meowra.gallery.GalleryStore
 import cn.starlight.meowra.ui.Appearance
-import cn.starlight.meowra.ui.GalleryAlbum
-import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.ImageConfiguration
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.BrowserDownloadProgressDialog
@@ -120,7 +120,7 @@ import top.yukonga.miuix.kmp.glass.glassPress
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.symbol.Symbol
@@ -685,7 +685,7 @@ private fun BrowserButton(label: Int, enabled: Boolean = true, grouped: Boolean 
             }), description, Modifier.rotate(if (label == R.string.browser_next_page) 180f else 0f))
         } else {
             Symbol(when (label) {
-                R.string.browser_close -> MiuixIcons.Symbol.Close1
+                R.string.browser_close -> MiuixIcons.Symbol.Close
                 R.string.browser_refresh -> MiuixIcons.Symbol.Refresh
                 R.string.browser_previous_page -> MiuixIcons.Symbol.ChevronBackward
                 R.string.browser_next_page -> MiuixIcons.Symbol.ChevronForward

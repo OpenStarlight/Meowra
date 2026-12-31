@@ -1,17 +1,7 @@
 package cn.starlight.meowra.ui.widget
 
-import android.content.Context
 import android.graphics.SurfaceTexture
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.media.MediaDataSource
-import android.media.MediaPlayer
-import android.media.PlaybackParams
 import android.os.Build
-import android.os.Handler
-import android.os.HandlerThread
-import android.os.Looper
 import android.os.SystemClock
 import android.text.format.DateUtils
 import android.view.Surface
@@ -75,9 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.MutableIntState
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -117,13 +105,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import cn.starlight.meowra.R
+import cn.starlight.meowra.gallery.GalleryImage
+import cn.starlight.meowra.gallery.LocalGallerySettings
+import cn.starlight.meowra.gallery.media.GalleryVideoPlayer
+import cn.starlight.meowra.gallery.media.GalleryVideoSound
 import cn.starlight.meowra.ui.Appearance
-import cn.starlight.meowra.ui.GalleryImage
-import cn.starlight.meowra.ui.GalleryVideoSound
-import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.util.SystemUtil
-import cn.starlight.meowra.util.gallery.videoSource
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -134,226 +122,17 @@ import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.SliderDefaults as MiuixSliderDefaults
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.DisplayBrightness
 import top.yukonga.miuix.kmp.icon.symbol.JumpNext
 import top.yukonga.miuix.kmp.icon.symbol.JumpPrevious
 import top.yukonga.miuix.kmp.icon.symbol.Pause
 import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.PlaybackSpeed
+import top.yukonga.miuix.kmp.icon.symbol.SunFill
 import top.yukonga.miuix.kmp.icon.symbol.VolumeOff
 import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
 import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-
-// 播放器和所有回调共用同一条线程，文件读取和释放不占用界面线程
-private class GalleryVideoPlayer(
-    context: Context, image: GalleryImage, surface: Surface,
-    private val position: MutableIntState, private val playWhenReady: MutableState<Boolean>,
-    private val sound: GalleryVideoSound, private val onSoundUnavailable: () -> Unit,
-) {
-    var playing by mutableStateOf(false)
-        private set
-    var ready by mutableStateOf(false)
-        private set
-    var failed by mutableStateOf(false)
-        private set
-    var aspect by mutableFloatStateOf(0f)
-        private set
-    var duration by mutableIntStateOf(image.durationMillis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
-        private set
-
-    private val thread = HandlerThread("GalleryVideo").apply { start() }
-    private val handler = Handler(thread.looper)
-    private val audio = context.getSystemService(AudioManager::class.java)
-    private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
-    private var focused = false
-    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attributes)
-        .setOnAudioFocusChangeListener({ if (it < 0 && focused && !closed) playWhenReady.value = false }, handler).build()
-    private var source: MediaDataSource? = null
-    private var player: MediaPlayer? = null
-    @Volatile var frameQueued = false
-        private set
-    private var seeking = false
-    private var appliedSpeed = 1f
-    @Volatile private var closed = false
-    private val tick = object : Runnable {
-        override fun run() {
-            if (closed || !playing) return
-            if (!seeking) {
-                position.intValue = runCatching { player?.currentPosition?.coerceAtLeast(0) }.getOrNull() ?: return
-            }
-            handler.postDelayed(this, 200L)
-        }
-    }
-
-    init {
-        handler.post {
-            if (closed) return@post
-            try {
-                val media = MediaPlayer()
-                player = media
-                media.setAudioAttributes(attributes)
-                media.setSurface(surface)
-                media.setOnVideoSizeChangedListener { _, width, height ->
-                    if (width > 0 && height > 0) aspect = width.toFloat() / height
-                }
-                media.setOnInfoListener { _, what, _ ->
-                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) frameQueued = true
-                    false
-                }
-                media.setOnSeekCompleteListener {
-                    seeking = false
-                    frameQueued = true
-                }
-                media.setOnPreparedListener {
-                    if (closed) return@setOnPreparedListener
-                    try {
-                        val width = it.videoWidth
-                        val height = it.videoHeight
-                        if (width > 0 && height > 0) {
-                            aspect = width.toFloat() / height
-                        } else if (it.trackInfo.none { track -> track.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO }) {
-                            close(failed = true)
-                            return@setOnPreparedListener
-                        }
-                        val length = it.duration
-                        if (length > 0) duration = length
-                        if (position.intValue in 1 until duration) {
-                            seeking = true
-                            it.seekTo(position.intValue.toLong(), MediaPlayer.SEEK_CLOSEST)
-                        }
-                        ready = true
-                    } catch (_: IllegalStateException) {
-                        close(failed = true)
-                    }
-                }
-                media.setOnCompletionListener {
-                    if (!closed) {
-                        position.intValue = 0
-                        playWhenReady.value = false
-                        playing = false
-                        seeking = false
-                        handler.removeCallbacks(tick)
-                        releaseFocus()
-                    }
-                }
-                media.setOnErrorListener { _, _, _ ->
-                    close(failed = true)
-                    true
-                }
-                val input = image.videoSource()
-                source = input
-                if (closed) return@post
-                if (input == null) media.setDataSource(image.file.absolutePath) else media.setDataSource(input)
-                if (!closed) media.prepareAsync()
-            } catch (_: Exception) {
-                close(failed = true)
-            }
-        }
-    }
-
-    private fun releaseFocus() {
-        if (!focused) return
-        focused = false
-        audio?.abandonAudioFocusRequest(focus)
-    }
-
-    private fun applyVolume(media: MediaPlayer) {
-        val level = sound.level
-        if (level > 0f && !focused) {
-            focused = runCatching { audio?.requestAudioFocus(focus) }.getOrNull() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-            if (!focused) {
-                sound.muted = true
-                Handler(Looper.getMainLooper()).post { if (!closed) onSoundUnavailable() }
-            }
-        }
-        val gain = if (focused) level * level else 0f
-        media.setVolume(gain, gain)
-        if (level == 0f) releaseFocus()
-    }
-
-    fun updateVolume() {
-        handler.post {
-            if (closed || !playing) return@post
-            try {
-                player?.let { applyVolume(it) }
-            } catch (_: IllegalStateException) {
-                close(failed = true)
-            }
-        }
-    }
-
-    fun play(enabled: Boolean) {
-        handler.post {
-            val media = player ?: return@post
-            if (closed || !ready || playing == enabled) return@post
-            try {
-                if (!enabled) {
-                    media.pause()
-                    if (!seeking) position.intValue = media.currentPosition.coerceAtLeast(0)
-                    playing = false
-                    handler.removeCallbacks(tick)
-                    releaseFocus()
-                } else {
-                    applyVolume(media)
-                    media.start()
-                    playing = true
-                    handler.post(tick)
-                }
-            } catch (_: Exception) {
-                close(failed = true)
-            }
-        }
-    }
-
-    fun setSpeed(value: Float, onRejected: (Float) -> Unit) {
-        handler.post {
-            val media = player ?: return@post
-            // 设置非零倍速会让暂停的视频开始播放
-            if (closed || !playing || appliedSpeed == value) return@post
-            try {
-                media.playbackParams = PlaybackParams().setSpeed(value).setPitch(1f)
-                appliedSpeed = value
-            } catch (_: RuntimeException) {
-                val previous = appliedSpeed
-                Handler(Looper.getMainLooper()).post { if (!closed) onRejected(previous) }
-            }
-        }
-    }
-
-    fun seek(millis: Int, relative: Boolean = false) {
-        handler.post {
-            val media = player ?: return@post
-            if (closed || !ready) return@post
-            try {
-                val base = if (!relative) 0 else if (seeking) position.intValue else media.currentPosition
-                val target = (base.toLong() + millis).coerceIn(0L, duration.toLong())
-                position.intValue = target.toInt()
-                seeking = true
-                media.seekTo(target, MediaPlayer.SEEK_CLOSEST)
-            } catch (_: IllegalStateException) {
-                close(failed = true)
-            }
-        }
-    }
-
-    @Synchronized
-    fun close(failed: Boolean = false) {
-        if (closed) return
-        closed = true
-        this.failed = failed
-        handler.post {
-            handler.removeCallbacks(tick)
-            runCatching { releaseFocus() }
-            playing = false
-            runCatching { player?.release() }
-            runCatching { source?.close() }
-            thread.quitSafely()
-        }
-    }
-}
 
 @Composable
 internal fun GalleryVideo(
@@ -604,7 +383,7 @@ private fun GalleryVideoGestures(
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     GalleryVideoIcon(
-                        if (left) MiuixIcons.Symbol.DisplayBrightness
+                        if (left) MiuixIcons.Symbol.SunFill
                         else if (sound.muted) MiuixIcons.Symbol.VolumeOff else MiuixIcons.Symbol.VolumeUp,
                         size = 18.dp,
                     )
@@ -632,9 +411,8 @@ private fun GalleryVideoGestures(
                         .padding(horizontal = 6.dp, vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    // 当前图标库的 JumpNext 朝左，JumpPrevious 朝右
                     Symbol(
-                        if (left) MiuixIcons.Symbol.JumpNext else MiuixIcons.Symbol.JumpPrevious, null,
+                        if (left) MiuixIcons.Symbol.JumpPrevious else MiuixIcons.Symbol.JumpNext, null,
                         Modifier.size(22.dp), tint = Color.White,
                     )
                     Text(

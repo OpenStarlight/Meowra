@@ -73,15 +73,19 @@
 | Windows | `.\gradlew.bat :app:assembleDebug` |
 | macOS / Linux | `./gradlew :app:assembleDebug` |
 
-生成的 APK 位于 `app/build/outputs/apk/debug/`。阅读源码可以从 [MainActivity.kt](app/src/main/kotlin/cn/starlight/meowra/MainActivity.kt) 开始，依赖版本见 [gradle/libs.versions.toml](gradle/libs.versions.toml)。
+生成的 APK 位于 `app/build/outputs/apk/debug/`。阅读源码可以从 [MainActivity.kt](app/src/main/kotlin/cn/starlight/meowra/activity/MainActivity.kt) 开始，依赖版本见 [gradle/libs.versions.toml](gradle/libs.versions.toml)。
+
+首次构建时，Gradle 从 [libjpeg-turbo 官方发布页](https://github.com/libjpeg-turbo/libjpeg-turbo/releases) 下载源码包，CMake 校验 SHA-256 后按目标架构静态链接。[MeowraApplication](app/src/main/kotlin/cn/starlight/meowra/MeowraApplication.kt) 在进程启动时加载必需的 `libmeowra.so`，加载或 JNI 注册失败会导致应用启动崩溃。Debug 和 Release 均对普通相册中符合条件的 JPEG 缩略图启用原生解码，不支持的图片格式沿用系统解码。
 
 ### 用 Visual Studio 2026 开发 C++
 
-选择「文件 → 打开 → 文件夹」，打开 `native/`，选择 `Android ARM64 · Debug` 预设。在「解决方案资源管理器」切到「CMake 目标视图」即可查看 `meowra`。选择「全部生成」会调用 Gradle 构建调试版 APK，ARM64 预设仅用于编辑配置，不限制 APK 支持的架构。
+首次开发或升级原生依赖后，先在项目根目录运行上面的 Gradle 调试版构建命令，准备 libjpeg-turbo 等依赖的头文件。VS 已打开时，重新配置 CMake 即可读取新路径，无需另装 NuGet 或 vcpkg 包。
+
+在 VS 中选择「文件 → 打开 → 文件夹」，打开 `native/`，选择 `Android ARM64 · Debug` 预设。在「解决方案资源管理器」切到「CMake 目标视图」即可查看 `meowra`。选择「全部生成」会调用 Gradle 构建调试版 APK，ARM64 预设仅用于编辑配置，不限制 APK 支持的架构。
 
 在「文件夹视图」中可以浏览完整的 [src 目录](native/src/)，包括预留的功能目录。各目录的分工见[原生改造计划](NativeRewritePlan.md#engineering)。新增源文件时更新 [CMakeLists.txt](native/CMakeLists.txt)。
 
-使用带 Prefab 的 AAR 时，在 `app` 中声明 Gradle 依赖，再通过 CMake 的 `find_package` 和 `target_link_libraries` 引用。新增或升级这类依赖后，先从项目根目录运行上面的 Gradle 调试版构建命令，再在 VS 中删除 CMake 缓存并重新配置。
+使用带 Prefab 的 AAR 时，在 `app` 中声明 Gradle 依赖，再通过 CMake 的 `find_package` 和 `target_link_libraries` 引用。
 
 遇到问题或有改进建议，欢迎到 [GitHub Issues](https://github.com/OpenStarlight/Meowra/issues) 反馈。
 
@@ -90,5 +94,7 @@
 本项目的源代码采用 [Apache License 2.0](LICENSE)。
 
 第三方依赖、字体和图标的许可信息见「设置 → 关于 → 引用」及[随附的许可文件](app/src/main/assets/licenses)。
+
+This software is based in part on the work of the Independent JPEG Group.
 
 喜欢主页的插画？可以去[画师的 Pixiv 主页](https://www.pixiv.net/users/1688603)看看更多作品。

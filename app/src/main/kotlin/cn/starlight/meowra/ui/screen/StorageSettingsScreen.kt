@@ -53,9 +53,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import cn.starlight.meowra.R
+import cn.starlight.meowra.gallery.GalleryStorageLocation
+import cn.starlight.meowra.gallery.GalleryStore
 import cn.starlight.meowra.ui.Appearance
-import cn.starlight.meowra.ui.GalleryStorageLocation
-import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.ui.widget.MeowraButton

@@ -24,8 +24,8 @@ android {
         applicationId = "cn.starlight.meowra"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10013
-        versionName = "1.9.0"
+        versionCode = 10014
+        versionName = "2.0.0-dev"
     }
 
     buildTypes {
@@ -88,11 +88,25 @@ val prepareXposedResources by tasks.registering(Sync::class) {
     }
 }
 
+val jpegSource = configurations.create("jpegSource") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+val jpegDirectory = layout.buildDirectory.dir("native-dependencies")
+val prepareJpegSource = tasks.register<Sync>("prepareJpegSource") {
+    from(jpegSource)
+    into(jpegDirectory)
+}
+
 androidComponents.onVariants { variant ->
     variant.sources.resources?.addGeneratedSourceDirectory(prepareXposedResources) { it.destinationDirectory }
+    variant.lifecycleTasks.registerPreBuild(prepareJpegSource)
+    val archive = jpegDirectory.get().file("libjpeg-turbo-${libs.versions.libjpegTurbo.get()}.tar.gz")
+    variant.externalNativeBuild?.arguments?.add("-DMEOWRA_JPEG_ARCHIVE=${archive.asFile.invariantSeparatorsPath}")
 }
 
 dependencies {
+    jpegSource("org.libjpeg-turbo:libjpeg-turbo:${libs.versions.libjpegTurbo.get()}@tar.gz")
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.collection)

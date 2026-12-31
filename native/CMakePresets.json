@@ -5,9 +5,17 @@
       "name": "android-arm64",
       "displayName": "Android ARM64 · Debug",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/out/${presetName}",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "architecture": {
+        "value": "unspecified",
+        "strategy": "external"
+      },
       "cacheVariables": {
         "MEOWRA_VISUAL_STUDIO": true,
+        "CMAKE_TOOLCHAIN_FILE": {
+          "type": "FILEPATH",
+          "value": "${sourceDir}/cmake/VisualStudio.cmake"
+        },
         "CMAKE_BUILD_TYPE": "Debug",
         "ANDROID_ABI": "arm64-v8a",
         "ANDROID_PLATFORM": "android-26"

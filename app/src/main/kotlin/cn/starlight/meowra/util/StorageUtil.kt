@@ -4,10 +4,10 @@ import android.app.usage.StorageStatsManager
 import android.content.Context
 import android.os.storage.StorageManager
 import android.webkit.WebView
-import cn.starlight.meowra.browser.browserPageCache
-import cn.starlight.meowra.ui.GalleryStorageLocation
-import cn.starlight.meowra.ui.GalleryStore
-import cn.starlight.meowra.util.gallery.GalleryThumbnailCache
+import cn.starlight.meowra.browser.network.browserPageCache
+import cn.starlight.meowra.gallery.GalleryStorageLocation
+import cn.starlight.meowra.gallery.GalleryStore
+import cn.starlight.meowra.gallery.media.GalleryThumbnailCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext

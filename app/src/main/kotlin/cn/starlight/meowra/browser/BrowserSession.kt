@@ -7,7 +7,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.ViewModel
+import cn.starlight.meowra.browser.history.BrowserHistory
+import cn.starlight.meowra.browser.history.BrowserHistoryRecording
+import cn.starlight.meowra.browser.history.BrowserHistoryState
+import cn.starlight.meowra.browser.network.resolveBrowserJsonLinks
+import cn.starlight.meowra.browser.network.resolvePixivOriginalLinks
 import cn.starlight.meowra.ui.ConfigurationReturnType
 import cn.starlight.meowra.ui.ImageConfiguration
 import kotlinx.coroutines.CancellationException
@@ -24,21 +28,6 @@ internal sealed interface BrowserSource {
     data class Configuration(val item: ImageConfiguration) : Live
     data class Pixiv(val pid: String) : Live
     data class History(val id: String) : BrowserSource
-}
-
-// 配置变更只保留页面数据，WebView 和 Activity 随旧界面释放
-internal class BrowserHistoryState : ViewModel() {
-    class Page(
-        val url: String, val recording: BrowserHistoryRecording.Page, val image: BrowserHistoryImage?, val disableCache: Boolean,
-    )
-
-    var recording: BrowserHistoryRecording? = null
-    val pages = mutableListOf<Page>()
-    var index = 0
-
-    override fun onCleared() {
-        recording?.save(complete = true)
-    }
 }
 
 internal class BrowserSession(

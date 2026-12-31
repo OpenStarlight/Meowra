@@ -47,12 +47,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.R
+import cn.starlight.meowra.gallery.GalleryAlbum
+import cn.starlight.meowra.gallery.GalleryImage
+import cn.starlight.meowra.gallery.GalleryStore
+import cn.starlight.meowra.gallery.LocalGallerySettings
+import cn.starlight.meowra.gallery.duplicate.GalleryDuplicateCheck
 import cn.starlight.meowra.ui.Appearance
-import cn.starlight.meowra.ui.GalleryAlbum
-import cn.starlight.meowra.ui.GalleryDuplicateCheck
-import cn.starlight.meowra.ui.GalleryImage
-import cn.starlight.meowra.ui.GalleryStore
-import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.GalleryAlbumCover
 import cn.starlight.meowra.ui.widget.MeowraActionDialog

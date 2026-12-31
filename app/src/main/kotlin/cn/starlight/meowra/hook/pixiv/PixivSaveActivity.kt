@@ -25,19 +25,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import cn.starlight.meowra.R
-import cn.starlight.meowra.browser.downloadBrowserOriginal
-import cn.starlight.meowra.browser.isPixivOriginal
-import cn.starlight.meowra.browser.resolvePixivOriginalLinks
+import cn.starlight.meowra.browser.image.downloadBrowserOriginal
+import cn.starlight.meowra.browser.network.isPixivOriginal
+import cn.starlight.meowra.browser.network.resolvePixivOriginalLinks
+import cn.starlight.meowra.gallery.GalleryAlbum
+import cn.starlight.meowra.gallery.GalleryStore
+import cn.starlight.meowra.gallery.LocalGallerySettings
+import cn.starlight.meowra.gallery.albumName
+import cn.starlight.meowra.gallery.duplicate.GalleryDuplicateCheck
+import cn.starlight.meowra.gallery.privacy.PrivateAlbumAuthentication
+import cn.starlight.meowra.gallery.readGallerySettings
 import cn.starlight.meowra.hook.HookSettings
 import cn.starlight.meowra.ui.Appearance
-import cn.starlight.meowra.ui.GalleryAlbum
-import cn.starlight.meowra.ui.GalleryDuplicateCheck
-import cn.starlight.meowra.ui.GallerySettings
-import cn.starlight.meowra.ui.GalleryStore
-import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.MeowraTheme
 import cn.starlight.meowra.ui.ThemeMode
-import cn.starlight.meowra.ui.albumName
 import cn.starlight.meowra.ui.readPalette
 import cn.starlight.meowra.ui.screen.GalleryDestinationDialog
 import cn.starlight.meowra.ui.screen.GalleryDuplicateDialog
@@ -47,7 +48,6 @@ import cn.starlight.meowra.ui.widget.BrowserDownloadProgressDialog
 import cn.starlight.meowra.ui.widget.EditorNameField
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.util.SystemUtil
-import cn.starlight.meowra.util.gallery.PrivateAlbumAuthentication
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -86,10 +86,7 @@ class PixivSaveActivity : ComponentActivity() {
             preferences.readHomePostcardTheme() ?: HomePostcardSession.randomTheme
         } else null
         val scale = preferences.getInt("page_scale", 100).coerceIn(80, 110) / 100f
-        val gallerySettings = GallerySettings(
-            maskSensitiveContent = preferences.getBoolean("gallery_mask_sensitive_content", false),
-            checkDuplicatesOnSave = preferences.getBoolean("gallery_check_duplicates_on_save", true),
-        )
+        val gallerySettings = preferences.readGallerySettings()
         val gallery = GalleryStore(applicationContext)
         val state = ViewModelProvider(this)[PixivSaveState::class.java]
         setContent {

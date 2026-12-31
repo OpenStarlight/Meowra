@@ -15,8 +15,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.allViews
 import androidx.core.view.children
-import cn.starlight.meowra.PixivShareActivity
-import cn.starlight.meowra.browser.pixivArtworkPidFromUrl
+import cn.starlight.meowra.activity.PixivShareActivity
+import cn.starlight.meowra.browser.network.pixivArtworkPidFromUrl
 import io.github.libxposed.api.XposedInterface.HookHandle
 import io.github.libxposed.api.XposedModule
 
@@ -77,7 +77,7 @@ internal object QuarkHook {
             setOnClickListener {
                 if (!settings.getBoolean(QuarkPackage, false) || pixivArtworkPidFromUrl(title.text.toString()) != pid) return@setOnClickListener
                 val intent = Intent(PixivShareActivity.ACTION_LOOKUP)
-                    .setClassName(app.packageName, "cn.starlight.meowra.MainActivity")
+                    .setClassName(app.packageName, "cn.starlight.meowra.activity.MainActivity")
                     .putExtra(PixivShareActivity.EXTRA_PID, pid)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 runCatching {

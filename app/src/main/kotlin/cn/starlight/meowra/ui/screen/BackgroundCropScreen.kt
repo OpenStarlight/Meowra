@@ -58,10 +58,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.R
+import cn.starlight.meowra.gallery.GalleryCoverAspect
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.BackgroundCrop
 import cn.starlight.meowra.ui.BackgroundCropRatio
-import cn.starlight.meowra.ui.GalleryCoverAspect
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.MeowraIconButton
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
@@ -77,7 +77,7 @@ import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
 import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Reset
 import top.yukonga.miuix.kmp.icon.symbol.RotateLeft
 import top.yukonga.miuix.kmp.symbol.Symbol
@@ -123,7 +123,7 @@ internal fun BackgroundCropScreen(
         crop.selection ?: BackgroundCrop(turns = crop.turns).area(image, crop.ratio.aspect.takeIf { it > 0f } ?: crop.imageAspect(image))
     } else null
     val back: @Composable () -> Unit = {
-        CropIconButton(MiuixIcons.Symbol.Close1, android.R.string.cancel, !saving, onBack)
+        CropIconButton(MiuixIcons.Symbol.Close, android.R.string.cancel, !saving, onBack)
     }
     val actions: @Composable RowScope.() -> Unit = {
         TopBarActionButton(stringResource(R.string.background_crop_apply), enabled = image != null && !saving) {

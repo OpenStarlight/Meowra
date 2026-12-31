@@ -70,11 +70,13 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.R
+import cn.starlight.meowra.gallery.GalleryAlbum
+import cn.starlight.meowra.gallery.GalleryImage
+import cn.starlight.meowra.gallery.GalleryStore
+import cn.starlight.meowra.gallery.duplicate.GalleryDuplicateSearch
+import cn.starlight.meowra.gallery.media.GalleryVideoSound
+import cn.starlight.meowra.gallery.storage.galleryShareIntent
 import cn.starlight.meowra.ui.Appearance
-import cn.starlight.meowra.ui.GalleryAlbum
-import cn.starlight.meowra.ui.GalleryImage
-import cn.starlight.meowra.ui.GalleryStore
-import cn.starlight.meowra.ui.GalleryVideoSound
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.ContentSystemBars
 import cn.starlight.meowra.ui.widget.GalleryDetailTopBar
@@ -91,8 +93,7 @@ import cn.starlight.meowra.ui.widget.contentSafeDrawing
 import cn.starlight.meowra.ui.widget.rememberGalleryBitmap
 import cn.starlight.meowra.ui.widget.topBarBlur
 import cn.starlight.meowra.util.SystemUtil
-import cn.starlight.meowra.util.galleryFitWidthZoom
-import cn.starlight.meowra.util.galleryShareIntent
+import cn.starlight.meowra.util.imageFitWidthZoom
 import java.util.Date
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -115,10 +116,8 @@ import top.yukonga.miuix.kmp.symbol.Symbol
 @Composable
 internal fun GalleryImageScreen(
     store: GalleryStore,
-    albumId: String,
-    images: List<GalleryImage>,
+    album: GalleryAlbum,
     initialImageId: String,
-    randomBrowse: Boolean,
     videoSound: GalleryVideoSound,
     duplicateSearch: GalleryDuplicateSearch?,
     authorizeAlbum: (GalleryAlbum, () -> Unit) -> Unit,
@@ -134,31 +133,12 @@ internal fun GalleryImageScreen(
     onEdit: (GalleryImage) -> Unit,
     onBack: () -> Unit,
 ) {
+    val albumId = album.id
     var initialOrder by rememberSaveable(albumId, initialImageId) {
-        val ids = if (duplicateSearch == null) {
-            images.mapTo(ArrayList(images.size)) { it.id }
-        } else {
-            val result = ArrayList<String>()
-            duplicateSearch.groups(images.associateBy { it.id }).forEach { group -> group.mapTo(result) { it.id } }
-            if (initialImageId !in result) result.add(initialImageId)
-            result
-        }
-        if (duplicateSearch == null && randomBrowse) {
-            val anchor = ids.indexOf(initialImageId)
-            if (anchor >= 0) {
-                ids.subList(0, anchor).shuffle()
-                ids.subList(anchor + 1, ids.size).shuffle()
-            }
-        }
-        mutableStateOf(ids)
+        mutableStateOf(album.browseOrder(initialImageId, duplicateSearch))
     }
-    val pages = remember(images, initialOrder, duplicateSearch) {
-        val order = initialOrder
-        if (images.size == order.size && images.indices.all { images[it].id == order[it] }) return@remember images
-        val remaining = images.associateByTo(LinkedHashMap(images.size)) { it.id }
-        val ordered = order.mapNotNullTo(ArrayList(order.size), remaining::remove)
-        if (duplicateSearch == null) ordered.addAll(remaining.values)
-        ordered
+    val pages = remember(album.images, initialOrder, duplicateSearch) {
+        album.browseImages(initialOrder, includeNew = duplicateSearch == null)
     }
     LaunchedEffect(active, pages.isEmpty()) {
         if (active && pages.isEmpty()) onBack()
@@ -171,7 +151,7 @@ internal fun GalleryImageScreen(
     val editedImageShown by rememberUpdatedState(onEditedImageShown)
     LaunchedEffect(active, editedImageId, editedPage) {
         if (active && editedPage != null) {
-            if (duplicateSearch != null && editedPage < 0 && editedImageId != null && images.any { it.id == editedImageId }) {
+            if (duplicateSearch != null && editedPage < 0 && editedImageId != null && album.images.any { it.id == editedImageId }) {
                 initialOrder = ArrayList(initialOrder).apply { add(editedImageId) }
                 return@LaunchedEffect
             }
@@ -535,7 +515,7 @@ private fun ZoomableGalleryImage(image: GalleryImage, modifier: Modifier, foregr
         val ratio = photo?.let { it.width.toFloat() / it.height } ?: 1f
         val fittedWidth = minOf(width.toFloat(), height * ratio)
         val fittedHeight = minOf(height.toFloat(), width / ratio)
-        val defaultZoom = galleryFitWidthZoom(width, height, ratio)
+        val defaultZoom = imageFitWidthZoom(width, height, ratio)
 
         fun clamp(offset: Offset, zoom: Float): Offset {
             val xLimit = ((fittedWidth * zoom - width) / 2f).coerceAtLeast(0f)

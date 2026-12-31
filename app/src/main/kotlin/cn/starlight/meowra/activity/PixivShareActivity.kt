@@ -1,0 +1,40 @@
+package cn.starlight.meowra.activity
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.widget.Toast
+import cn.starlight.meowra.R
+import cn.starlight.meowra.browser.network.extractPixivPid
+import cn.starlight.meowra.browser.network.pixivArtworkPidFromUrl
+
+class PixivShareActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        try {
+            val pid = when (intent.action) {
+                Intent.ACTION_SEND -> runCatching {
+                    intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.let(::extractPixivPid)
+                        ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.let(::extractPixivPid)
+                }.getOrNull()
+                Intent.ACTION_VIEW -> intent.dataString?.let(::pixivArtworkPidFromUrl)
+                else -> null
+            }
+            if (pid != null) {
+                startActivity(
+                    Intent(this, MainActivity::class.java).setAction(ACTION_LOOKUP).putExtra(EXTRA_PID, pid)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                )
+            } else {
+                Toast.makeText(this, R.string.pixiv_lookup_share_no_match, Toast.LENGTH_SHORT).show()
+            }
+        } finally {
+            finish()
+        }
+    }
+
+    companion object {
+        const val ACTION_LOOKUP = "cn.starlight.meowra.action.PIXIV_LOOKUP"
+        const val EXTRA_PID = "cn.starlight.meowra.extra.PIXIV_PID"
+    }
+}

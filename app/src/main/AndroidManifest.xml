@@ -18,6 +18,7 @@
     </queries>
 
     <application
+        android:name=".MeowraApplication"
         android:enableOnBackInvokedCallback="true"
         android:requestLegacyExternalStorage="true"
         android:usesCleartextTraffic="true"
@@ -28,7 +29,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Meowra">
         <provider
-            android:name=".util.GalleryFileProvider"
+            android:name=".gallery.storage.GalleryFileProvider"
             android:authorities="${applicationId}.gallery"
             android:exported="false"
             android:grantUriPermissions="true">
@@ -37,12 +38,12 @@
                 android:resource="@xml/gallery_paths" />
         </provider>
         <provider
-            android:name=".util.gallery.GalleryPrivateShareProvider"
+            android:name=".gallery.storage.GalleryPrivateShareProvider"
             android:authorities="${applicationId}.gallery-private"
             android:exported="false"
             android:grantUriPermissions="true" />
         <activity
-            android:name=".MainActivity"
+            android:name=".activity.MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -58,7 +59,7 @@
             android:theme="@style/Theme.Meowra.Hook"
             android:windowSoftInputMode="adjustResize" />
         <activity
-            android:name=".PixivShareActivity"
+            android:name=".activity.PixivShareActivity"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/pixiv_lookup"

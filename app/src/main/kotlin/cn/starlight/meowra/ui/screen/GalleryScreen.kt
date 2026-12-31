@@ -117,15 +117,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.R
+import cn.starlight.meowra.gallery.GalleryAlbum
+import cn.starlight.meowra.gallery.GalleryCoverAspect
+import cn.starlight.meowra.gallery.GalleryImage
+import cn.starlight.meowra.gallery.GalleryStorageLocation
+import cn.starlight.meowra.gallery.GalleryStore
+import cn.starlight.meowra.gallery.LocalGallerySettings
+import cn.starlight.meowra.gallery.LocalUnlockedPrivateAlbumIds
+import cn.starlight.meowra.gallery.duplicate.GalleryDuplicateSearch
 import cn.starlight.meowra.ui.Appearance
-import cn.starlight.meowra.ui.GalleryAlbum
-import cn.starlight.meowra.ui.GalleryCoverAspect
-import cn.starlight.meowra.ui.GalleryDuplicates
-import cn.starlight.meowra.ui.GalleryImage
-import cn.starlight.meowra.ui.GalleryStorageLocation
-import cn.starlight.meowra.ui.GalleryStore
 import cn.starlight.meowra.ui.HomePostcardColors
-import cn.starlight.meowra.ui.LocalGallerySettings
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.widget.GalleryAlbumCover
 import cn.starlight.meowra.ui.widget.GalleryDetailTopBar
@@ -139,7 +140,6 @@ import cn.starlight.meowra.ui.widget.GalleryPictureGlassMenu
 import cn.starlight.meowra.ui.widget.GalleryPictureGlassPopup
 import cn.starlight.meowra.ui.widget.GalleryPictureToolbarAction
 import cn.starlight.meowra.ui.widget.LayeredBackdrop
-import cn.starlight.meowra.ui.widget.LocalUnlockedPrivateAlbumIds
 import cn.starlight.meowra.ui.widget.MeowraActionDialog
 import cn.starlight.meowra.ui.widget.MeowraButton
 import cn.starlight.meowra.ui.widget.MeowraIconButton
@@ -178,7 +178,7 @@ import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
-import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.Image
@@ -326,14 +326,6 @@ internal fun GalleryList(
                 }
             }
         }
-    }
-}
-
-internal class GalleryDuplicateSearch {
-    var result by mutableStateOf<GalleryDuplicates?>(null)
-
-    fun groups(photosById: Map<String, GalleryImage>) = result?.groups.orEmpty().mapNotNull { ids ->
-        ids.mapNotNull(photosById::get).takeIf { it.size > 1 }
     }
 }
 
@@ -594,8 +586,8 @@ internal fun GalleryAlbumScreen(
             val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
             val navigation: @Composable () -> Unit = {
                 when {
-                    settingCover -> GalleryIconButton(MiuixIcons.Symbol.Close1, android.R.string.cancel, closeCover)
-                    selecting -> GalleryIconButton(MiuixIcons.Symbol.Close1, android.R.string.cancel, closeActions)
+                    settingCover -> GalleryIconButton(MiuixIcons.Symbol.Close, android.R.string.cancel, closeCover)
+                    selecting -> GalleryIconButton(MiuixIcons.Symbol.Close, android.R.string.cancel, closeActions)
                     else -> GalleryIconButton(MiuixIcons.Symbol.ChevronBackward, R.string.navigate_back, onBack, mirrored = rtl)
                 }
             }

@@ -130,16 +130,21 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import cn.starlight.meowra.R
-import cn.starlight.meowra.browser.BrowserHistory
-import cn.starlight.meowra.browser.BrowserHistoryState
 import cn.starlight.meowra.browser.BrowserSession
 import cn.starlight.meowra.browser.BrowserSettings
 import cn.starlight.meowra.browser.BrowserSource
+import cn.starlight.meowra.browser.history.BrowserHistory
+import cn.starlight.meowra.browser.history.BrowserHistoryState
+import cn.starlight.meowra.gallery.*
+import cn.starlight.meowra.gallery.duplicate.GalleryDuplicateSearch
+import cn.starlight.meowra.gallery.media.GalleryVideoSound
+import cn.starlight.meowra.gallery.media.decodeGalleryBitmap
+import cn.starlight.meowra.gallery.media.preloadGalleryPhoto
+import cn.starlight.meowra.gallery.privacy.PrivateAlbumAuthTimeout
+import cn.starlight.meowra.gallery.privacy.PrivateAlbumSession
 import cn.starlight.meowra.ui.*
 import cn.starlight.meowra.ui.widget.*
 import cn.starlight.meowra.util.*
-import cn.starlight.meowra.util.gallery.PrivateAlbumAuthTimeout
-import cn.starlight.meowra.util.gallery.PrivateAlbumSession
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.math.PI
@@ -165,19 +170,19 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.AppSettings
-import top.yukonga.miuix.kmp.icon.symbol.BottomSplitScreen1
+import top.yukonga.miuix.kmp.icon.symbol.BottomSplitScreenFill
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
-import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.DisplayBrightness
+import top.yukonga.miuix.kmp.icon.symbol.Close
 import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.Lock
 import top.yukonga.miuix.kmp.icon.symbol.Next
 import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.icon.symbol.SettingsFill
 import top.yukonga.miuix.kmp.icon.symbol.Slideshow
-import top.yukonga.miuix.kmp.icon.symbol.Sort2
+import top.yukonga.miuix.kmp.icon.symbol.SunFill
+import top.yukonga.miuix.kmp.icon.symbol.SwapVertical
 import top.yukonga.miuix.kmp.icon.symbol.Theme
 import top.yukonga.miuix.kmp.icon.symbol.ThemeCategories
 import top.yukonga.miuix.kmp.icon.symbol.Translate
@@ -953,7 +958,7 @@ internal fun MeowraScreen(
                             )
                             SettingRow(
                                 R.string.gallery_random_album, 3, 4,
-                                icon = MiuixIcons.Symbol.Sort2,
+                                icon = MiuixIcons.Symbol.SwapVertical,
                                 summary = stringResource(R.string.gallery_random_album_summary),
                                 checked = albumFields.randomAlbum.value, enabled = editable,
                                 onCheckedChange = { albumFields.randomAlbum.value = it },
@@ -995,7 +1000,7 @@ internal fun MeowraScreen(
                             SettingCombo(
                                 R.string.appearance, Appearance.entries.map { stringResource(it.label) },
                                 appearance.ordinal, 0, count, if (glassUi) backdrop else null,
-                                icon = MiuixIcons.Symbol.AppSettings,
+                                icon = MiuixIcons.Symbol.SettingsFill,
                                 summary = stringResource(R.string.appearance_summary),
                             ) { onAppearanceChange(Appearance.entries[it]) }
                             SettingCombo(
@@ -1027,7 +1032,7 @@ internal fun MeowraScreen(
                                 SettingCombo(
                                     R.string.theme_mode, ThemeMode.entries.map { stringResource(it.label) },
                                     themeMode.ordinal, 0, 4, choiceBackdrop,
-                                    icon = MiuixIcons.Symbol.DisplayBrightness,
+                                    icon = MiuixIcons.Symbol.SunFill,
                                 ) { onThemeModeChange(ThemeMode.entries[it]) }
                                 val homeStyles = listOf<HomePostcardTheme?>(null) + HomePostcardTheme.entries
                                 SettingCombo(
@@ -1110,7 +1115,7 @@ internal fun MeowraScreen(
                             ThemeTab.BottomBar -> SettingGroup {
                                 SettingRow(
                                     R.string.bottom_bar_floating, 0, 2, checked = bottomBar.floating,
-                                    icon = MiuixIcons.Symbol.BottomSplitScreen1,
+                                    icon = MiuixIcons.Symbol.BottomSplitScreenFill,
                                     summary = stringResource(R.string.bottom_bar_floating_summary),
                                     onCheckedChange = { onBottomBarChange(bottomBar.copy(floating = it)) },
                                 )
@@ -1155,7 +1160,7 @@ internal fun MeowraScreen(
                                                 }
                                                 val modifier = Modifier.semantics { contentDescription = clear }
                                                 val icon: @Composable () -> Unit = {
-                                                    Symbol(MiuixIcons.Symbol.Close1, null, Modifier.size(18.dp), tint = secondaryText)
+                                                    Symbol(MiuixIcons.Symbol.Close, null, Modifier.size(18.dp), tint = secondaryText)
                                                 }
                                                 // 只采样独立背景层，避免把按钮自身录入玻璃的采样源
                                                 MeowraIconButton(clearPicture, modifier, enabled = !busy, backdrop = artworkBackdrop,
@@ -1879,7 +1884,7 @@ internal fun MeowraScreen(
                 LaunchedEffect(missing) { if (missing) close() }
                 showAlbumAccess(route, album, close) { album ->
                     GalleryImageScreen(
-                        gallery, route.albumId, album.images, route.imageId, randomBrowse = album.randomBrowse,
+                        gallery, album, route.imageId,
                         videoSound = videoSound,
                         duplicateSearch = (stack.lastOrNull { it is GalleryAlbumRoute } as? GalleryAlbumRoute)?.duplicateSearch,
                         authorizeAlbum = ::authorizeAlbum,
@@ -1937,7 +1942,7 @@ internal fun MeowraScreen(
                         if (source != null || route.uri != null) {
                             value = withContext(Dispatchers.IO) {
                                 val bitmap = runCatching {
-                                    if (source != null) decodeImageBitmap(source) else route.uri?.let { decodeImageBitmap(context, it) }
+                                    if (source != null) decodeGalleryBitmap(source) else route.uri?.let { decodeImageBitmap(context, it) }
                                 }.getOrNull()
                                 BackgroundImage(bitmap, failed = bitmap == null)
                             }

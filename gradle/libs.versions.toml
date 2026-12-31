@@ -1,5 +1,7 @@
 [versions]
 agp = "9.5.3"
+ndk = "28.2.13676358"
+cmake = "3.22.1"
 kotlin = "2.5.0"
 activity = "1.13.1"
 biometric = "1.4.0"

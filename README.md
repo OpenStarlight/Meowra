@@ -19,6 +19,7 @@
 - **Pixiv 查询**　用作品编号、链接或分享文本查看原图，多图作品可以逐页翻看和保存。
 - **历史记录**　每次浏览单独保存。只记链接更省空间，保存图片则能离线回看。
 - **本地图库**　用相册整理图片和视频，支持查重、批量移动、私密相册和整册导出。
+- **存储管理**　在「设置 → 管理存储」查看各类数据占用的空间，清理缓存会保留相册和浏览历史。
 - **外观主题**　支持 Material 和 MIUIX，也有精心设计的自定义主题。
 - **应用联动**　配合 LSPosed，可以在其他应用里快捷使用 Meowra 的功能。
 
@@ -61,7 +62,9 @@
 
 ## 开发指引
 
-本项目使用 Kotlin 和 Jetpack Compose 开发。准备好 JDK 21、Android SDK Platform 37.2 和 Build-Tools 37.0.0，设置 `ANDROID_HOME` 或在项目根目录的 `local.properties` 中指定 `sdk.dir`。
+[`app/`](app/) 是 Kotlin 和 Jetpack Compose 应用，Xposed 模块声明和保留规则集中在 [`app/xposed/`](app/xposed/)。[`native/`](native/) 是 C++23 原生库。Gradle 通过 CMake 和 Android NDK 编译原生库，并将 `libmeowra.so` 打包进 APK。
+
+准备好 JDK 21，通过 Android SDK Manager 安装 SDK Platform 37.2、Build-Tools 37.0.0、NDK (Side by side) 28.2.13676358 和 CMake 3.22.1。设置 `ANDROID_HOME` 或在项目根目录的 `local.properties` 中指定 `sdk.dir`。
 
 在项目根目录使用自带的 Gradle Wrapper 构建调试版。
 
@@ -71,6 +74,12 @@
 | macOS / Linux | `./gradlew :app:assembleDebug` |
 
 生成的 APK 位于 `app/build/outputs/apk/debug/`。阅读源码可以从 [MainActivity.kt](app/src/main/kotlin/cn/starlight/meowra/MainActivity.kt) 开始，依赖版本见 [gradle/libs.versions.toml](gradle/libs.versions.toml)。
+
+### 用 Visual Studio 2026 开发 C++
+
+选择「文件 → 打开 → 文件夹」，打开 `native/`，选择 `Android ARM64 · Debug` 预设。在「解决方案资源管理器」切到「CMake 目标视图」即可查看 `meowra`。选择「全部生成」会调用 Gradle 构建调试版 APK，ARM64 预设仅用于编辑配置，不限制 APK 支持的架构。
+
+新增源文件时更新 [CMakeLists.txt](native/CMakeLists.txt)。使用带 Prefab 的 AAR 时，在 `app` 中声明 Gradle 依赖，再通过 CMake 的 `find_package` 和 `target_link_libraries` 引用。新增或升级这类依赖后，先从项目根目录运行上面的 Gradle 调试版构建命令，再在 VS 中删除 CMake 缓存并重新配置。
 
 遇到问题或有改进建议，欢迎到 [GitHub Issues](https://github.com/OpenStarlight/Meowra/issues) 反馈。
 

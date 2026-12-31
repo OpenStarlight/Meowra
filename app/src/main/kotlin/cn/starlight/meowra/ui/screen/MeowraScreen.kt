@@ -202,6 +202,7 @@ import top.yukonga.miuix.kmp.utils.springAnimateToPage
 
 private data object MainRoute : NavKey
 private data object ThemeRoute : NavKey
+private data object StorageRoute : NavKey
 private data object AboutRoute : NavKey
 private data object ReferencesRoute : NavKey
 private data object BrowserSettingsRoute : NavKey
@@ -437,6 +438,7 @@ internal fun MeowraScreen(
                     routes.add(CropRoute(image, if (image == background.image) background.crop else BackgroundCrop()))
                 }
             }
+            MeowraPage.Storage -> navBackStackOf(MainRoute, StorageRoute)
             MeowraPage.About -> navBackStackOf(MainRoute, AboutRoute)
             MeowraPage.References -> navBackStackOf(MainRoute, AboutRoute, ReferencesRoute)
             MeowraPage.BrowserSettings -> navBackStackOf(MainRoute, BrowserSettingsRoute)
@@ -484,7 +486,7 @@ internal fun MeowraScreen(
         MeowraPage.BrowserHistory -> MeowraPage.Home.ordinal
         MeowraPage.ConfigurationEditor -> MeowraPage.Configurations.ordinal
         MeowraPage.GalleryAlbumEditor -> MeowraPage.Gallery.ordinal
-        MeowraPage.Theme, MeowraPage.About, MeowraPage.References, MeowraPage.BrowserSettings,
+        MeowraPage.Theme, MeowraPage.Storage, MeowraPage.About, MeowraPage.References, MeowraPage.BrowserSettings,
         MeowraPage.GallerySettings, MeowraPage.GalleryContentProtection, MeowraPage.ExtensionSettings,
         MeowraPage.HookSettings -> MeowraPage.Settings.ordinal
         else -> if (openAlbumId != null) MeowraPage.Gallery.ordinal else page.ordinal
@@ -590,6 +592,7 @@ internal fun MeowraScreen(
     val navigate: (MeowraPage) -> Unit = { destination ->
         val route = when (destination) {
             MeowraPage.Theme -> ThemeRoute
+            MeowraPage.Storage -> StorageRoute
             MeowraPage.About -> AboutRoute
             MeowraPage.References -> ReferencesRoute
             MeowraPage.BrowserSettings -> BrowserSettingsRoute
@@ -615,7 +618,7 @@ internal fun MeowraScreen(
             onNavigate(destination)
         }
         selectTab(when (destination) {
-            MeowraPage.Theme, MeowraPage.About, MeowraPage.References, MeowraPage.BrowserSettings,
+            MeowraPage.Theme, MeowraPage.Storage, MeowraPage.About, MeowraPage.References, MeowraPage.BrowserSettings,
             MeowraPage.GallerySettings, MeowraPage.GalleryContentProtection, MeowraPage.ExtensionSettings,
             MeowraPage.HookSettings -> MeowraPage.Settings.ordinal
             MeowraPage.BrowserHistory -> MeowraPage.Home.ordinal
@@ -957,6 +960,7 @@ internal fun MeowraScreen(
                             )
                         }
                     } else if (material) CircularWavyProgressIndicator() else MiuixProgressIndicator()
+                    MeowraPage.Storage -> StorageSettingsContent(gallery, rootAvailable)
                     MeowraPage.About -> AboutContent(version, checkNotNull(aboutPhase), scroll, journal) { navigate(MeowraPage.References) }
                     MeowraPage.References -> ReferencesContent()
                     MeowraPage.BrowserSettings -> BrowserSettingsContent(
@@ -1749,6 +1753,7 @@ internal fun MeowraScreen(
         ) {
             entry<MainRoute>(contentKey = { "main" }) { mainEntry() }
             entry<ThemeRoute>(contentKey = { "theme" }, swipeDismiss = swipeDismiss) { subpageEntry(MeowraPage.Theme, it) }
+            entry<StorageRoute>(contentKey = { "storage" }, swipeDismiss = swipeDismiss) { subpageEntry(MeowraPage.Storage, it) }
             entry<AboutRoute>(contentKey = { "about" }, swipeDismiss = swipeDismiss) { subpageEntry(MeowraPage.About, it) }
             entry<ReferencesRoute>(contentKey = { "references" }, swipeDismiss = swipeDismiss) { subpageEntry(MeowraPage.References, it) }
             entry<BrowserHistoryRoute>(contentKey = { "browser-history" }, swipeDismiss = swipeDismiss) {

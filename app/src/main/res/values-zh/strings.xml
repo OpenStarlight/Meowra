@@ -237,6 +237,23 @@
 
 
     <string name="navigate_back">返回</string>
+    <string name="settings_storage">管理存储</string>
+    <string name="settings_storage_summary">查看存储占用和清理缓存</string>
+    <string name="storage_app">应用</string>
+    <string name="storage_albums">相册</string>
+    <string name="storage_cache">缓存</string>
+    <string name="storage_other">其它</string>
+    <string name="storage_device_share">占手机存储的 %1$s · 总容量 %2$s</string>
+    <string name="storage_small_percent" formatted="false">&lt;0.01%</string>
+    <string name="storage_calculating">正在统计…</string>
+    <string name="storage_incomplete">部分相册暂时无法访问，未计入存储占用</string>
+    <string name="storage_read_failed">无法统计存储占用</string>
+    <string name="storage_retry">重试</string>
+    <string name="storage_clear_cache">清理缓存</string>
+    <string name="storage_clear_message">清理网页缓存、相册缩略图和过期的临时文件？相册、历史记录和设置都会保留。</string>
+    <string name="storage_clearing">正在清理缓存…</string>
+    <string name="storage_cleared">已释放 %1$s 空间</string>
+    <string name="storage_clear_failed">部分缓存未能清理</string>
     <string name="settings_about">关于</string>
     <string name="settings_about_summary">应用和开发者的信息</string>
     <string name="gallery_settings">图库设置</string>

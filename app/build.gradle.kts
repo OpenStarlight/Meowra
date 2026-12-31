@@ -13,6 +13,7 @@ val releaseSigning = Properties().apply {
 android {
     namespace = "cn.starlight.meowra"
     buildToolsVersion = "37.0.0"
+    ndkVersion = libs.versions.ndk.get()
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -58,6 +59,18 @@ android {
 
     buildFeatures {
         compose = true
+        prefab = true
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = rootProject.file("native/CMakeLists.txt")
+            version = libs.versions.cmake.get()
+        }
+    }
+
+    sourceSets.named("main") {
+        keepRules.directories += "xposed"
     }
 
     packaging.resources.merges += "META-INF/xposed/*"
@@ -66,6 +79,17 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+}
+
+val prepareXposedResources by tasks.registering(Sync::class) {
+    from("xposed") {
+        include("java_init.list", "module.prop", "scope.list")
+        into("META-INF/xposed")
+    }
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.resources?.addGeneratedSourceDirectory(prepareXposedResources) { it.destinationDirectory }
 }
 
 dependencies {

@@ -34,6 +34,7 @@ import cn.starlight.meowra.util.decodeImageBitmap
 import cn.starlight.meowra.util.openGalleryFile
 import cn.starlight.meowra.util.openGalleryImage
 import cn.starlight.meowra.util.saveImageToDocument as copyImageToDocument
+import cn.starlight.meowra.util.storageBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -842,6 +843,13 @@ internal class GalleryStore(context: Context) {
         GalleryStorageLocation.App -> galleryChild(application.filesDir.canonicalFile, privateDirectory.name)
         GalleryStorageLocation.Storage -> galleryChild(Environment.getExternalStorageDirectory().canonicalFile, "Meowra")
         GalleryStorageLocation.Hidden -> RootGalleryFiles.directory
+    }
+
+    fun albumBytes(location: GalleryStorageLocation): Long {
+        checkStorageAccess(location)
+        if (location == GalleryStorageLocation.Hidden) return RootGalleryFiles.storageBytes()
+        val root = directory(location)
+        return galleryChild(root, "albums.json").length() + galleryChild(root, "images").storageBytes()
     }
 
     private fun ensureNoMedia(directory: File) {

@@ -54,9 +54,14 @@ private val uncachedPageClient by lazy {
 
 private var pageClient: OkHttpClient? = null
 
+private fun pageCacheDirectory(cacheDir: File) = File(cacheDir, "browser-http")
+
+internal fun browserPageCache(cacheDir: File): Cache? =
+    if (pageCacheDirectory(cacheDir).isDirectory) browserPageClient(cacheDir).cache else null
+
 @Synchronized
 internal fun browserPageClient(cacheDir: File): OkHttpClient = pageClient ?: uncachedPageClient.newBuilder()
-    .cache(Cache(File(cacheDir, "browser-http"), 64L * 1024 * 1024))
+    .cache(Cache(pageCacheDirectory(cacheDir), 64L * 1024 * 1024))
     .addNetworkInterceptor { chain ->
         val response = chain.proceed(chain.request())
         if (response.header("Set-Cookie") != null) response.newBuilder().header("Cache-Control", "no-store").build()

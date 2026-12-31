@@ -4,18 +4,22 @@ import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -205,6 +209,44 @@ internal fun MeowraStyle.settingContainerColor(): Color {
         lerp(scheme.surfaceContainerHigh, scheme.secondaryContainer, 0.26f)
     } else MiuixTheme.colorScheme.surfaceContainer
     return surface.copy(alpha = LocalBackgroundCardAlpha.current)
+}
+
+@Composable
+internal fun <T> SettingGrid(
+    items: List<T>,
+    onClick: ((T) -> Unit)? = null,
+    content: @Composable (item: T, diagonal: Boolean) -> Unit,
+) {
+    val style = LocalMeowraStyle.current
+    val colors = style.postcard
+    val panel = colors?.photoCard ?: style.settingContainerColor()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth < 280.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) 1 else 2
+        val rows = remember(items, columns) { items.chunked(columns) }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            rows.forEachIndexed { row, cells ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    cells.forEachIndexed { column, item ->
+                        val diagonal = (row + column) % 2 == 0
+                        val paper = if (diagonal) panel else colors?.launchCard ?: panel
+                        val shape = RoundedCornerShape(
+                            topStart = if (row == 0 && column == 0) 20.dp else 6.dp,
+                            topEnd = if (row == 0 && column == cells.lastIndex) 20.dp else 6.dp,
+                            bottomEnd = if (row == rows.lastIndex && column == cells.lastIndex) 20.dp else 6.dp,
+                            bottomStart = if (row == rows.lastIndex && column == 0) 20.dp else 6.dp,
+                        )
+                        val action = if (onClick == null) Modifier.semantics(mergeDescendants = true) {}
+                        else Modifier.clickable(role = Role.Button) { onClick(item) }
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight().clip(shape).background(paper)
+                                .postcardBorder(shape).then(action).padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) { content(item, diagonal) }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

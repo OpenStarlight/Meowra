@@ -6,13 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -42,7 +38,6 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,10 +53,10 @@ import cn.starlight.meowra.ui.HomePostcardColors
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import cn.starlight.meowra.ui.MeowraPage
 import cn.starlight.meowra.ui.widget.Os4ControlShadow
+import cn.starlight.meowra.ui.widget.SettingGrid
 import cn.starlight.meowra.ui.widget.SettingGroup
 import cn.starlight.meowra.ui.widget.SettingRow
 import cn.starlight.meowra.ui.widget.postcardBorder
-import cn.starlight.meowra.ui.widget.settingContainerColor
 import cn.starlight.meowra.ui.widget.withPostcardTint
 import top.yukonga.miuix.kmp.basic.FloatingActionButton as MiuixFloatingActionButton
 import top.yukonga.miuix.kmp.blur.Backdrop
@@ -69,6 +64,7 @@ import top.yukonga.miuix.kmp.glass.GlassFloatingActionButton
 import top.yukonga.miuix.kmp.glass.GlassFloatingActionButtonDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.AllSdCardData
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Next
 import top.yukonga.miuix.kmp.icon.symbol.OpenWithOtherApp
@@ -208,56 +204,38 @@ internal fun SettingsLinks(version: String, navigate: (MeowraPage) -> Unit) {
     val secondary = material?.onSurfaceVariant ?: MiuixTheme.colorScheme.onSurfaceVariantSummary
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val next = Modifier.size(16.dp).rotate(if (rtl) 180f else 0f)
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth < 280.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) 1 else 2
-        val rows = remember(columns) {
-            listOf(
-                SettingsLink(MeowraPage.BrowserSettings, R.string.browser_settings_summary, drawable = R.drawable.ic_settings_browser),
-                SettingsLink(MeowraPage.GallerySettings, R.string.gallery_settings_summary, drawable = R.drawable.ic_nav_gallery),
-                SettingsLink(MeowraPage.ExtensionSettings, R.string.extension_settings_summary, MiuixIcons.Symbol.Rocket),
-                SettingsLink(MeowraPage.HookSettings, R.string.hook_settings_summary, MiuixIcons.Symbol.OpenWithOtherApp),
-            ).chunked(columns)
-        }
-        val panel = colors?.photoCard ?: style.settingContainerColor()
-        val iconBackground = colors?.paper ?: material?.tertiaryContainer ?: style.text.copy(alpha = 0.06f)
-        val icon = colors?.accent ?: material?.onTertiaryContainer ?: style.text
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            rows.forEachIndexed { row, pages ->
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    pages.forEachIndexed { column, link ->
-                        val diagonal = (row + column) % 2 == 0
-                        val paper = if (diagonal) panel else colors?.launchCard ?: panel
-                        val shape = RoundedCornerShape(
-                            topStart = if (row == 0 && column == 0) 20.dp else 6.dp,
-                            topEnd = if (row == 0 && column == pages.lastIndex) 20.dp else 6.dp,
-                            bottomEnd = if (row == rows.lastIndex && column == pages.lastIndex) 20.dp else 6.dp,
-                            bottomStart = if (row == rows.lastIndex && column == 0) 20.dp else 6.dp,
-                        )
-                        Column(Modifier.weight(1f).fillMaxHeight().clip(shape).background(paper)
-                            .postcardBorder(shape)
-                            .clickable(role = Role.Button) { navigate(link.page) }.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween) {
-                                Box(Modifier.rotate(if (diagonal != rtl) -6f else 6f).size(38.dp)
-                                    .background(iconBackground, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                                    if (link.drawable != null) Icon(painterResource(link.drawable), null, Modifier.size(23.dp), tint = icon)
-                                    else Symbol(checkNotNull(link.icon), null, Modifier.size(23.dp), tint = icon)
-                                }
-                                Symbol(MiuixIcons.Symbol.Next, null, next, tint = colors?.accent ?: secondary)
-                            }
-                            BasicText(link.page.title(), style = style.body.copy(color = style.text, fontWeight = FontWeight.Bold))
-                            BasicText(stringResource(link.summary), style = style.caption.copy(
-                                color = colors?.ink?.copy(alpha = 0.78f) ?: secondary, fontSize = 13.sp, lineHeight = 18.sp))
-                        }
-                    }
-                }
+    val links = remember {
+        listOf(
+            SettingsLink(MeowraPage.BrowserSettings, R.string.browser_settings_summary, drawable = R.drawable.ic_settings_browser),
+            SettingsLink(MeowraPage.GallerySettings, R.string.gallery_settings_summary, drawable = R.drawable.ic_nav_gallery),
+            SettingsLink(MeowraPage.ExtensionSettings, R.string.extension_settings_summary, MiuixIcons.Symbol.Rocket),
+            SettingsLink(MeowraPage.HookSettings, R.string.hook_settings_summary, MiuixIcons.Symbol.OpenWithOtherApp),
+        )
+    }
+    val iconBackground = colors?.paper ?: material?.tertiaryContainer ?: style.text.copy(alpha = 0.06f)
+    val icon = colors?.accent ?: material?.onTertiaryContainer ?: style.text
+    SettingGrid(links, onClick = { navigate(it.page) }) { link, diagonal ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Box(Modifier.rotate(if (diagonal != rtl) -6f else 6f).size(38.dp)
+                .background(iconBackground, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                if (link.drawable != null) Icon(painterResource(link.drawable), null, Modifier.size(23.dp), tint = icon)
+                else Symbol(checkNotNull(link.icon), null, Modifier.size(23.dp), tint = icon)
             }
+            Symbol(MiuixIcons.Symbol.Next, null, next, tint = colors?.accent ?: secondary)
         }
+        BasicText(link.page.title(), style = style.body.copy(color = style.text, fontWeight = FontWeight.Bold))
+        BasicText(stringResource(link.summary), style = style.caption.copy(
+            color = colors?.ink?.copy(alpha = 0.78f) ?: secondary, fontSize = 13.sp, lineHeight = 18.sp))
     }
     SettingGroup {
         SettingRow(
-            R.string.settings_about, 0, 1, icon = MiuixIcons.Symbol.Info,
+            R.string.settings_storage, 0, 2, icon = MiuixIcons.Symbol.AllSdCardData,
+            summary = stringResource(R.string.settings_storage_summary),
+            onClick = { navigate(MeowraPage.Storage) },
+            trailing = { Symbol(MiuixIcons.Symbol.Next, null, next, tint = style.secondaryText) },
+        )
+        SettingRow(
+            R.string.settings_about, 1, 2, icon = MiuixIcons.Symbol.Info,
             summary = stringResource(R.string.settings_about_summary),
             onClick = { navigate(MeowraPage.About) },
             trailing = {

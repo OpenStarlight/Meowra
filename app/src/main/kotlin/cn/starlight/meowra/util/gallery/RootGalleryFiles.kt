@@ -46,6 +46,14 @@ internal object RootGalleryFiles {
         ).use { it.finish() }
     }
 
+    fun storageBytes(): Long = RootCommand(
+        "measure gallery", "$fileChecks\nexec /system/bin/du -sk '${directory.path}'",
+    ).use { command ->
+        val size = command.input.bufferedReader().readLine()?.trimStart()?.takeWhile { it.isDigit() }?.toLongOrNull()
+        command.finish()
+        (size ?: throw IOException()) * 1024L
+    }
+
     fun existingFiles(files: Collection<File>): Set<File> = inspectFiles(files, hash = false).keys
 
     fun checksums(files: Collection<File>): Map<File, String> = inspectFiles(files, hash = true)

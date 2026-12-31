@@ -252,6 +252,24 @@
     <string name="browser_user_agent_ipad" translatable="false">iPad</string>
     <string name="navigate_back">Back</string>
     <string name="app_version" translatable="false">v%1$s (%2$s)</string>
+    <string name="settings_storage">Manage Storage</string>
+    <string name="settings_storage_summary">View storage usage and clear the cache</string>
+    <string name="storage_app">App</string>
+    <string name="storage_albums">Albums</string>
+    <string name="storage_cache">Cache</string>
+    <string name="storage_other">Other</string>
+    <string name="storage_device_share">%1$s of %2$s on this device</string>
+    <string name="storage_small_percent" formatted="false">&lt;0.01%</string>
+    <string name="storage_pending_value" translatable="false">—</string>
+    <string name="storage_calculating">Calculating…</string>
+    <string name="storage_incomplete">Some albums are inaccessible and are excluded from the total.</string>
+    <string name="storage_read_failed">Could not calculate storage usage</string>
+    <string name="storage_retry">Retry</string>
+    <string name="storage_clear_cache">Clear cache</string>
+    <string name="storage_clear_message">Clear cached web content, album thumbnails, and expired temporary files? Your albums, browsing history, and settings will be kept.</string>
+    <string name="storage_clearing">Clearing cache…</string>
+    <string name="storage_cleared">Freed %1$s</string>
+    <string name="storage_clear_failed">Could not clear all cached files</string>
     <string name="settings_about">About</string>
     <string name="settings_about_summary">App and developer information</string>
     <string name="gallery_settings">Gallery Settings</string>

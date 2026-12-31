@@ -62,6 +62,19 @@ internal object GalleryThumbnailCache {
     @Volatile private var index: Index? = null
     @Volatile private var ready = false
 
+    fun directory(context: Context) = File(context.cacheDir, "gallery-thumbnails-v1")
+
+    suspend fun clear(context: Context) = withContext(NonCancellable + io) {
+        entries.evictAll()
+        present.clear()
+        val folder = directory(context)
+        if (folder.isDirectory && !Files.isSymbolicLink(folder.toPath())) {
+            Files.newDirectoryStream(folder.toPath()).use { files ->
+                for (file in files) Files.deleteIfExists(file)
+            }
+        }
+    }
+
     // 只允许当前索引中的普通原图和非敏感封面落盘
     suspend fun update(context: Context, location: GalleryStorageLocation, albums: List<GalleryAlbum>, before: List<GalleryAlbum>?) {
         val previous = index
@@ -88,7 +101,7 @@ internal object GalleryThumbnailCache {
                 }
             }
         }
-        val current = Index(previous?.directory ?: File(context.cacheDir, "gallery-thumbnails-v1"), location, sources)
+        val current = Index(previous?.directory ?: directory(context), location, sources)
         index = current
         if (previous == null) {
             scope.launch {

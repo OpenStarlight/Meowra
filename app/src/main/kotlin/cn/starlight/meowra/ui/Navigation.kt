@@ -10,6 +10,7 @@ internal enum class MeowraPage(private val titleRes: Int? = null, private val fi
     Gallery(R.string.gallery),
     Settings(R.string.settings),
     Theme(R.string.theme_settings),
+    Storage(R.string.settings_storage),
     About(R.string.settings_about),
     ConfigurationEditor(R.string.config_create),
     BrowserSettings(R.string.browser_settings),

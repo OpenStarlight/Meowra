@@ -46,6 +46,6 @@ class MeowraHook : XposedModule(), SharedPreferences.OnSharedPreferenceChangeLis
                     else -> return
                 }
             }
-        }.onFailure { log(Log.WARN, "Meowra", "无法启用 $target 的 Hook", it) }
+        }.onFailure { log(Log.WARN, "Meowra", "Could not enable hook for $target", it) }
     }
 }

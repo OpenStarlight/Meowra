@@ -53,6 +53,7 @@ import cn.starlight.meowra.gallery.LocalUnlockedPrivateAlbumIds
 import cn.starlight.meowra.gallery.media.GalleryBitmapKey
 import cn.starlight.meowra.gallery.media.prefetchGalleryPhotos
 import cn.starlight.meowra.gallery.media.previewKey
+import cn.starlight.meowra.gallery.media.prioritizeGalleryViewer
 import cn.starlight.meowra.ui.LocalMeowraStyle
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.first
@@ -205,6 +206,8 @@ internal fun rememberGalleryBitmap(
             key.load(image) { current }?.let { loaded = key to it }
         }
     }
+    // 相邻页变成当前页时，原有请求不会重新入队
+    if (foreground) LaunchedEffect(key) { prioritizeGalleryViewer() }
     if (!zoomed) return bitmap
     val longest = maxOf(3072, viewport.width, viewport.height)
     // 两边都小于视口时已经是原尺寸，放大时也不换成更小的位图

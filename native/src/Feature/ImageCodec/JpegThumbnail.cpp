@@ -72,7 +72,7 @@ struct Decoder {
         jpeg_save_markers(&jpeg, JPEG_APP0 + 1, 65535);
         const auto unsupported = [](j_decompress_ptr) -> boolean { return FALSE; };
         for (int i = 2; i <= 15; ++i) jpeg_set_marker_processor(&jpeg, JPEG_APP0 + i, unsupported);
-        if (jpeg_read_header(&jpeg, TRUE) != JPEG_HEADER_OK || jpeg.data_precision != 8 ||
+        if (jpeg_read_header(&jpeg, TRUE) != JPEG_HEADER_OK || target.IsCancelled() || jpeg.data_precision != 8 ||
             jpeg.progressive_mode || jpeg.arith_code || jpeg_has_multiple_scans(&jpeg) ||
             jpeg.Ss != 0 || jpeg.Se != 63 || jpeg.Ah != 0 || jpeg.Al != 0 ||
             (jpeg.jpeg_color_space != JCS_YCbCr && jpeg.jpeg_color_space != JCS_GRAYSCALE) ||
@@ -110,7 +110,7 @@ struct Decoder {
                 i += read;
             }
         }
-        return jpeg_finish_decompress(&jpeg) && !target.IsCancelled();
+        return !target.IsCancelled() && jpeg_finish_decompress(&jpeg) && !target.IsCancelled();
     }
 };
 }

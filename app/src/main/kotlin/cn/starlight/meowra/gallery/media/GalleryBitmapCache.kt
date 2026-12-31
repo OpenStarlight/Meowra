@@ -2,6 +2,7 @@ package cn.starlight.meowra.gallery.media
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Process
 import android.util.LruCache
 import androidx.collection.MutableScatterMap
 import androidx.compose.ui.unit.IntSize
@@ -10,6 +11,8 @@ import cn.starlight.meowra.gallery.storage.RootGalleryFiles
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -19,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
@@ -27,6 +31,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -89,11 +94,15 @@ internal class GalleryDecodeQueue(var available: Int, val reserveVisible: Boolea
         }
     }
 
-    val waiting = linkedSetOf<Request>()
+    val waiting = ArrayList<Request>()
+    var newestFirst = false
 
     fun startNext() {
         if (available == 0 || waiting.isEmpty()) return
-        val next = waiting.firstOrNull { request -> request.viewers.any { it() } } ?: run {
+        // 快滑时先处理刚进入视口的图片，给解码和显示留出时间
+        val visible = if (newestFirst) waiting.lastOrNull { request -> request.viewers.any { it() } }
+        else waiting.firstOrNull { request -> request.viewers.any { it() } }
+        val next = visible ?: run {
             if (reserveVisible && available == 1) return
             waiting.firstOrNull { it.prefetch > 0 } ?: waiting.firstOrNull { it.viewers.isNotEmpty() } ?: waiting.first()
         }
@@ -106,8 +115,10 @@ internal class GalleryDecodeQueue(var available: Int, val reserveVisible: Boolea
 private val galleryPreviewQueue = GalleryDecodeQueue(4, reserveVisible = true)
 private val galleryProtectedQueue = GalleryDecodeQueue(2, reserveVisible = true)
 private val galleryVideoQueue = GalleryDecodeQueue(2, reserveVisible = true)
-private val galleryViewerQueue = GalleryDecodeQueue(2)
+private val galleryViewerQueue = GalleryDecodeQueue(2, reserveVisible = true)
 private val galleryRestoreQueue = GalleryDecodeQueue(2)
+
+internal fun prioritizeGalleryViewer() = galleryViewerQueue.startNext()
 
 private val gallerySmallPreviews = object : LruCache<GalleryBitmapKey, Bitmap>(
     (Runtime.getRuntime().maxMemory() / 64).coerceIn(1024L * 1024, 6L * 1024 * 1024).toInt(),
@@ -132,9 +143,20 @@ private suspend fun packPreview(key: GalleryBitmapKey, photo: Bitmap, target: Fi
     }
 }
 
-// 只压缩从原图生成的缩略图，回滑复用时不反复转码
+// 预热和正常编码共用一个低优先级线程，不修改协程共享线程的优先级
+private val previewEncoding = Executors.newSingleThreadExecutor { task ->
+    Thread({
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        } catch (_: SecurityException) {
+            // 系统限制调优时沿用默认优先级
+        }
+        task.run()
+    }, "Meowra-PreviewEncoder")
+}.asCoroutineDispatcher()
+
 private val galleryPreviewEncoder = Channel<Triple<GalleryBitmapKey, WeakReference<Bitmap>, File?>>(64, BufferOverflow.DROP_OLDEST).apply {
-    CoroutineScope(Dispatchers.Default).launch {
+    CoroutineScope(previewEncoding).launch {
         for ((key, reference, target) in this@apply) {
             val photo = reference.get() ?: continue
             runCatching {
@@ -242,7 +264,7 @@ private class GalleryBitmapCache(capacity: Int) : LruCache<GalleryBitmapKey, Bit
             // 位图可复用后立即让出解码名额，压缩和写盘不阻塞可见项
             warmed?.let { (photo, target) ->
                 request.release()
-                withContext(Dispatchers.Default) { packPreview(key, photo, target) }
+                withContext(previewEncoding) { packPreview(key, photo, target) }
             }
             return result
         } finally {
@@ -283,13 +305,32 @@ internal suspend fun <T> CoroutineScope.prefetchGalleryPhotos(
     val limit = galleryPreviewCache.maxSize() / 2 / (pixels * 4)
     val pending = mutableMapOf<Int, Job?>()
     var warming: Job? = null
-    viewport.collect { (visible, backward, scrolling) ->
+    var previousFirst = 0
+    var movedAt = 0L
+    var fast = false
+    viewport.onCompletion { galleryPreviewQueue.newestFirst = false }.collect { (visible, backward, scrolling) ->
         warming?.cancel()
+        if (visible.isEmpty()) {
+            pending.values.forEach { it?.cancel() }
+            pending.clear()
+            galleryPreviewQueue.newestFirst = false
+            movedAt = 0L
+            return@collect
+        }
         val count = visible.last - visible.first + 1
+        // 预计半秒内划过一屏时，只预取前方约四分之一屏
+        if (!scrolling || movedAt == 0L || visible.first != previousFirst) {
+            val now = System.nanoTime()
+            fast = scrolling && movedAt != 0L &&
+                abs(visible.first - previousFirst) * 500_000_000L > (now - movedAt) * count
+            movedAt = if (scrolling) now else 0L
+            previousFirst = visible.first
+        }
+        galleryPreviewQueue.newestFirst = fast
         val step = if (backward && visible.first > 0) -1 else 1
         val edge = if (step == 1) visible.last else visible.first
         val remaining = if (step == 1) entries.lastIndex - edge else edge
-        val near = minOf(limit, count * 2, remaining.coerceAtLeast(0))
+        val near = minOf(limit, if (fast) (count + 3) / 4 else count * 2, remaining.coerceAtLeast(0))
         val window = if (step == 1) visible.first..(edge + near) else (edge - near)..visible.last
         // 保留重叠区域的请求，快速划过或换向时取消远处的预读
         pending.entries.removeAll { (index, job) ->

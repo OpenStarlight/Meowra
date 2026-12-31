@@ -208,7 +208,7 @@
 
 ### 先测普通相册首次加载
 
-2027-01-01 的[真机报告与复跑规则](benchmark/gallery/README.md)记录了共享相册的 600 张图片、两档滚动速度、缓存冷热、画质、内存和稳定性。测试包独立安装，不清理正式应用数据。
+2027-01-01 的真机基线使用共享相册的 600 张图片，记录两档滚动速度、缓存冷热、画质、内存和稳定性。该轮数据采集于调整可见项调度和释放 Canvas 引用之前。测试包独立安装，不清理正式应用数据。
 
 - **固定输入**　建立独立测试相册，包含普通 JPEG、渐进 JPEG、透明 PNG、WebP、手机竖拍、超长插画、广色域图和少量视频。分别测试应用内部与共享存储。记录分辨率、文件大小和格式分布。约束设备温度、刷新率、屏幕方向、主题、构建类型和滚动轨迹，交替测新旧版本。
 - **区分冷热**　分开记录首次解码、只有磁盘缩略图、内存压缩数据、完整位图命中。用未访问的测试文件或隔离测试目录和新进程做冷测，注明系统页缓存未必冷。设置里的清缓存同时涉及浏览器，`GalleryThumbnailCache.clear` 不清进程内所有位图缓存。不要通过清除应用数据测试，私密图库密钥可能丢失。
@@ -221,9 +221,9 @@
 ### 当前流水线中应保持的行为
 
 - 照片四列，边长按窗口宽度的四分之一向上取整至 10 像素一档，范围 192–384。封面按卡片比例，目标高按 64 像素分档，范围 384–1024。首屏、滚动预取与实际显示共用尺寸。`previewScale` 不放大源图，并限制极长图的缩放后长边。遮罩预览使用独立的 12 像素目标。
-- `GalleryDecodeQueue` 有五个队列。普通预览 4、受保护预览 2、视频预览 2，三者各为可见项保留 1 个名额。详情 2，压缩预览恢复 2。它们可能同时运行。已开始的同步解码可能继续占用名额，取消排队请求与停止正在运行的解码要分开统计。
-- `GalleryPhotoPrefetch` 上报网格可见范围和滚动方向，`prefetchGalleryPhotos` 按方向预取并取消远处请求。常规照片网格停稳 200 ms 后才额外预热更远的压缩预览。隐蔽相册不走同一套滚动方向预取。压缩和写盘已释放解码名额，但仍会争用 CPU、内存带宽或存储。
-- `GalleryBitmapCache.load` 合并同键请求。`GalleryPhoto` 有小图时可能等停稳后再取清晰图。详情走独立缓存和队列，不能直接拿方形裁切结果当完整大图。进入私密相册的预读在授权后启动，锁定封面仍按独立遮罩规则显示。
+- `GalleryDecodeQueue` 有五个队列。普通预览 4、受保护预览 2、视频预览 2、详情 2，各为可见项或当前页保留 1 个名额。压缩预览恢复 2。它们可能同时运行。已开始的同步解码可能继续占用名额，取消排队请求与停止正在运行的解码要分开统计。
+- `GalleryPhotoPrefetch` 上报网格可见范围和滚动方向，`prefetchGalleryPhotos` 按方向预取并取消远处请求。预计半秒内滑过一屏时，前方最多预取约四分之一屏。常规照片网格停稳 200 ms 后才额外预热更远的压缩预览。隐蔽相册不走同一套滚动方向预取。预热和普通缩略图共用低优先级编码线程，压缩和写盘不占解码名额。
+- `GalleryBitmapCache.load` 合并同键请求。`GalleryPhoto` 有小图时可能等停稳后再取清晰图。普通预览快滑时优先处理最近入队的可见项，保留区内的格子仍可等待已有解码，最后一个订阅者退出时才取消。详情走独立缓存和队列，不能直接拿方形裁切结果当完整大图。进入私密相册的预读在授权后启动，锁定封面仍按独立遮罩规则显示。
 
 <a id="further"></a>
 
@@ -1279,21 +1279,21 @@ ART 可以通过 JIT 或 AOT 编译热点代码。编译后仍需关注字符串
 
 ### 现有测试可以复用的部分
 
-让新旧路径读取同一组输入，分别核对结果和副作用。
+让新旧路径读取同一组输入，分别核对结果和副作用。单元测试和跑分资料分别保留在本机的 `app/src/test/` 和 `benchmark/`，不纳入 Git。
 
-| 范围 | 测试入口 | 已有用例涉及的行为 |
+| 范围 | 本地测试入口 | 已有用例涉及的行为 |
 | :--- | :--- | :--- |
-| 01、02 | [GalleryDecodeQueueTest](app/src/test/kotlin/cn/starlight/meowra/gallery/media/GalleryDecodeQueueTest.kt) | 预取和可见项共享解码、最后一个订阅者取消后归还名额、可见项保留名额 |
-| 27、28、30 | [GalleryAlbumTest](app/src/test/kotlin/cn/starlight/meowra/gallery/GalleryAlbumTest.kt) | 原列表复用、置顶和未排序项的稳定顺序、随机浏览分区与恢复顺序 |
-| 32、34、35、37、38 | [GalleryFingerprintsTest](app/src/test/kotlin/cn/starlight/meowra/gallery/duplicate/GalleryFingerprintsTest.kt) | 大小索引增量更新、同批去重、受保护文件明文比对、视频筛选、跨缓冲区与取消 |
-| 34、39 | [GalleryZipTest](app/src/test/kotlin/cn/starlight/meowra/gallery/storage/GalleryZipTest.kt) | 原字节和顺序、同名处理、图片视频混合导出、取消后停止读取 |
-| 24–26、42、51 | [GalleryVideoFileTest](app/src/test/kotlin/cn/starlight/meowra/gallery/media/GalleryVideoFileTest.kt) | 随机读取、跨块与短末块、双缓冲复用、填充失败和关闭时清理。播放器与抽帧需真机另测 |
-| 22、32、48 | [StorageUsageTest](app/src/test/kotlin/cn/starlight/meowra/util/StorageUsageTest.kt) | 统计口径、目录缺失、清理时保护近期传输和受管理目录、跳过指向缓存外的链接 |
-| 61、63、64、71 | [BrowserHistoryTest](app/src/test/kotlin/cn/starlight/meowra/browser/history/BrowserHistoryTest.kt) | 保存模式、图片类型、重定向、按页截断、后台快照恢复、清理与顺序 |
-| 65–71 | [BrowserNetworkTest](app/src/test/kotlin/cn/starlight/meowra/browser/network/BrowserNetworkTest.kt) | 预读和取消、解压后大小限制、缓存隔离、重定向、请求头和避免重复请求 |
-| 66–68、84 | [ConfigurationUrlTest](app/src/test/kotlin/cn/starlight/meowra/util/ConfigurationUrlTest.kt) | 配置与 JSON 链接转义、缺省协议、非法地址和原图地址限制 |
-| 67、68、82 | [PixivLinkTest](app/src/test/kotlin/cn/starlight/meowra/browser/network/PixivLinkTest.kt) | 作品路径、站点限制、作品号校验以及文本入口和网址入口的区别 |
-| 81 | [PixivArtworkTest](app/src/test/kotlin/cn/starlight/meowra/hook/pixiv/PixivArtworkTest.kt) | 菜单顺序和资源变化、被按下的页、预览与原图、歧义拒绝 |
+| 01、02 | `GalleryDecodeQueueTest` | 预取和可见项共享解码、最后一个订阅者取消后归还名额、可见项保留名额 |
+| 27、28、30 | `GalleryAlbumTest` | 原列表复用、置顶和未排序项的稳定顺序、随机浏览分区与恢复顺序 |
+| 32、34、35、37、38 | `GalleryFingerprintsTest` | 大小索引增量更新、同批去重、受保护文件明文比对、视频筛选、跨缓冲区与取消 |
+| 34、39 | `GalleryZipTest` | 原字节和顺序、同名处理、图片视频混合导出、取消后停止读取 |
+| 24–26、42、51 | `GalleryVideoFileTest` | 随机读取、跨块与短末块、双缓冲复用、填充失败和关闭时清理。播放器与抽帧需真机另测 |
+| 22、32、48 | `StorageUsageTest` | 统计口径、目录缺失、清理时保护近期传输和受管理目录、跳过指向缓存外的链接 |
+| 61、63、64、71 | `BrowserHistoryTest` | 保存模式、图片类型、重定向、按页截断、后台快照恢复、清理与顺序 |
+| 65–71 | `BrowserNetworkTest` | 预读和取消、解压后大小限制、缓存隔离、重定向、请求头和避免重复请求 |
+| 66–68、84 | `ConfigurationUrlTest` | 配置与 JSON 链接转义、缺省协议、非法地址和原图地址限制 |
+| 67、68、82 | `PixivLinkTest` | 作品路径、站点限制、作品号校验以及文本入口和网址入口的区别 |
+| 81 | `PixivArtworkTest` | 菜单顺序和资源变化、被按下的页、预览与原图、歧义拒绝 |
 
 ### 仍需补齐的验证
 
@@ -1318,7 +1318,7 @@ ART 可以通过 JIT 或 AOT 编译热点代码。编译后仍需关注字符串
 
 | 编号 | 基线与验证记录 | 下一步 | 决策依据 |
 | :--- | :--- | :--- | :--- |
-| 01、02 | 基线 `11cbca0`。初版已通过四种 ABI 的 Debug 打包和 73 个单元测试。[共享相册真机对照](benchmark/gallery/README.md)中全册逐张耗时减少 8.9% | 复核画质、逐张生成时的内存峰值和可见项排队，再测内部存储 | 100 张/s 时改善，200 张/s 时首次快滑改善较小，回滑收益更明显 |
+| 01、02 | 基线 `11cbca0`。初版已通过四种 ABI 的 Debug 打包和 73 个单元测试。共享相册真机基线中全册逐张耗时减少 8.9% | 复核画质、逐张生成时的内存峰值和可见项排队，再测内部存储 | 100 张/s 时改善，200 张/s 时首次快滑改善较小，回滑收益更明显 |
 | 05 | 同机已测 864 次详情位图请求，未见稳定提速 | 单独测点击到首帧、清晰图和放大图 | 确认详情解码、相邻页预加载和位图复用各自开销 |
 | 14 | 待测 | 单独测后台压缩与绘制争用 | 保留现有格式、质量和缓存容量 |
 | 其他编号 | 已记录建议，未排期 | 按对应场景复现后决定是否试验 | 以每项的风险边界和验证结果为准 |

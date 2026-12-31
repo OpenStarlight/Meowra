@@ -69,8 +69,17 @@ internal class JpegThumbnail private constructor(private val tile: IntSize) {
                     return source
                 }
                 val result = Bitmap.createBitmap(crop.width(), crop.height(), Bitmap.Config.ARGB_8888, false)
-                Canvas(result).drawBitmap(source, null, request.destination, Paint(Paint.FILTER_BITMAP_FLAG))
+                val canvas = Canvas(result)
+                request.pixels = result
+                try {
+                    context.ensureActive()
+                    canvas.drawBitmap(source, null, request.destination, Paint(Paint.FILTER_BITMAP_FLAG))
+                } finally {
+                    canvas.setBitmap(null)
+                    source.recycle()
+                }
                 context.ensureActive()
+                request.pixels = null
                 return result
             } catch (error: CancellationException) {
                 throw error

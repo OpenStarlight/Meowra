@@ -1,9 +1,6 @@
 package cn.starlight.meowra.gallery.media
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import androidx.annotation.Keep
 import androidx.compose.ui.unit.IntSize
@@ -22,8 +19,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 internal class JpegThumbnail private constructor(private val tile: IntSize) {
     @Volatile private var cancelled = false
     private var pixels: Bitmap? = null
-    private lateinit var crop: Rect
-    private lateinit var destination: Rect
+    private var scaledWidth = 0
+    private var scaledHeight = 0
 
     private external fun decodeNative(fd: Int): Boolean
 
@@ -38,9 +35,10 @@ internal class JpegThumbnail private constructor(private val tile: IntSize) {
         val decodedWidth = (width * numerator + 7) / 8
         val decodedHeight = (height * numerator + 7) / 8
         if (cancelled || decodedWidth.toLong() * decodedHeight > 2L * 1024 * 1024) return 0
-        crop = tile.centerCrop(w, h)
-        destination = Rect(-crop.left, -crop.top, w - crop.left, h - crop.top)
-        pixels = Bitmap.createBitmap(decodedWidth, decodedHeight, Bitmap.Config.ARGB_8888, false)
+        val crop = tile.centerCrop(w, h)
+        scaledWidth = w
+        scaledHeight = h
+        pixels = Bitmap.createBitmap(crop.width(), crop.height(), Bitmap.Config.ARGB_8888, false)
         return numerator
     }
 
@@ -48,6 +46,7 @@ internal class JpegThumbnail private constructor(private val tile: IntSize) {
         suspend fun decode(file: File, tile: IntSize): Bitmap? {
             val context = currentCoroutineContext()
             context.ensureActive()
+            if (tile.width <= 0 || tile.height <= 0) return null
             val request = JpegThumbnail(tile)
             try {
                 val decoded = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
@@ -58,25 +57,7 @@ internal class JpegThumbnail private constructor(private val tile: IntSize) {
                 }
                 context.ensureActive()
                 if (!decoded) return null
-                val source = request.pixels ?: return null
-                val crop = request.crop
-                if (source.width == crop.width() && source.height == crop.height()) {
-                    request.pixels = null
-                    return source
-                }
-                val result = Bitmap.createBitmap(crop.width(), crop.height(), Bitmap.Config.ARGB_8888, false)
-                val canvas = Canvas(result)
-                request.pixels = result
-                try {
-                    context.ensureActive()
-                    canvas.drawBitmap(source, null, request.destination, Paint(Paint.FILTER_BITMAP_FLAG))
-                } finally {
-                    canvas.setBitmap(null)
-                    source.recycle()
-                }
-                context.ensureActive()
-                request.pixels = null
-                return result
+                return request.pixels.also { request.pixels = null }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

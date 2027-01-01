@@ -5,7 +5,7 @@
 #undef __SIZE_TYPE__
 #define __SIZE_TYPE__ decltype(sizeof(0))
 #ifndef __LONG_MAX__
-#define __LONG_MAX__ 0x7fffffffffffffffL
+#define __LONG_MAX__ 0x7FFFFFFFFFFFFFFFL
 #endif
 #define _LIBCPP_REMOVE_TRANSITIVE_INCLUDES
 #endif

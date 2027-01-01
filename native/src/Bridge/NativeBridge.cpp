@@ -7,7 +7,7 @@ bool NativeBridge::RegisterClass(const char* name, std::span<const JNINativeMeth
     const auto type = env->FindClass(name);
     if (!type) return false;
 
-    const bool registered = (!bind || bind(env, type)) && env->RegisterNatives(type, methods.data(), static_cast<jint>(methods.size())) == JNI_OK;
+    const bool registered = (!bind || bind(env, type)) && env->RegisterNatives(type, methods.data(), (jint)methods.size()) == JNI_OK;
 
     env->DeleteLocalRef(type);
     return registered;

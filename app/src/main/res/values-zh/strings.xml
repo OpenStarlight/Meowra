@@ -250,7 +250,7 @@
     <string name="storage_read_failed">无法统计存储占用</string>
     <string name="storage_retry">重试</string>
     <string name="storage_clear_cache">清理缓存</string>
-    <string name="storage_clear_message">清理网页缓存、相册缩略图和过期的临时文件？相册、历史记录和设置都会保留。</string>
+    <string name="storage_clear_message">清理网页缓存、相册缩略图和过期的临时文件？你的个人数据将会被保留。</string>
     <string name="storage_clearing">正在清理缓存…</string>
     <string name="storage_cleared">已释放 %1$s 空间</string>
     <string name="storage_clear_failed">部分缓存未能清理</string>

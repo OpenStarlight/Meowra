@@ -7,6 +7,8 @@ namespace {
 
 jfieldID cancelledField;
 jfieldID pixelsField;
+jfieldID scaledWidthField;
+jfieldID scaledHeightField;
 jmethodID prepareMethod;
 
 class BitmapTarget final : public JpegTarget {
@@ -22,24 +24,27 @@ public:
         return env->GetBooleanField(request, cancelledField) == JNI_TRUE;
     }
 
-    int Prepare(int width, int height, std::span<const uint8_t> exif) override {
+    int Prepare(int sourceWidth, int sourceHeight, std::span<const uint8_t> exif) override {
         jbyteArray metadata = nullptr;
         if (!exif.empty()) {
-            const auto size = static_cast<jsize>(exif.size());
+            const auto size = (jsize)exif.size();
             metadata = env->NewByteArray(size);
             if (!metadata) return 0;
-            env->SetByteArrayRegion(metadata, 0, size, reinterpret_cast<const jbyte*>(exif.data()));
+            env->SetByteArrayRegion(metadata, 0, size, (const jbyte*)exif.data());
             if (env->ExceptionCheck()) return 0;
         }
-        const int scale = env->CallIntMethod(request, prepareMethod, width, height, metadata);
+        const int scale = env->CallIntMethod(request, prepareMethod, sourceWidth, sourceHeight, metadata);
         if (env->ExceptionCheck() || scale < 1 || scale > 8 || IsCancelled()) return 0;
+        scaledWidth = env->GetIntField(request, scaledWidthField);
+        scaledHeight = env->GetIntField(request, scaledHeightField);
         bitmap = env->GetObjectField(request, pixelsField);
         AndroidBitmapInfo info{};
         if (!bitmap || AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
             info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
-            info.width != static_cast<uint32_t>((width * scale + 7) / 8) ||
-            info.height != static_cast<uint32_t>((height * scale + 7) / 8) ||
-            info.stride < info.width * 4 || uint64_t{info.stride} * info.height > 8 * 1024 * 1024) return 0;
+            !info.width || !info.height || info.width > scaledWidth || info.height > scaledHeight ||
+            scaledWidth > (uint32_t)((sourceWidth * scale + 7) / 8) ||
+            scaledHeight > (uint32_t)((sourceHeight * scale + 7) / 8) ||
+            info.stride < info.width * 4 || (uint64_t)info.stride * info.height > 8 * 1024 * 1024) return 0;
 
         void* address = nullptr;
         if (AndroidBitmap_lockPixels(env, bitmap, &address) != ANDROID_BITMAP_RESULT_SUCCESS) return 0;
@@ -47,8 +52,10 @@ public:
             AndroidBitmap_unlockPixels(env, bitmap);
             return 0;
         }
-        pixels = static_cast<uint8_t*>(address);
+        pixels = (uint8_t*)address;
         stride = info.stride;
+        width = info.width;
+        height = info.height;
         return scale;
     }
 };
@@ -73,6 +80,11 @@ bool RegisterNatives(const NativeBridge& bridge) {
 
         pixelsField = env->GetFieldID(jpeg, "pixels", "Landroid/graphics/Bitmap;");
         if (!pixelsField) return false;
+
+        scaledWidthField = env->GetFieldID(jpeg, "scaledWidth", "I");
+        if (!scaledWidthField) return false;
+        scaledHeightField = env->GetFieldID(jpeg, "scaledHeight", "I");
+        if (!scaledHeightField) return false;
 
         prepareMethod = env->GetMethodID(jpeg, "prepare", "(II[B)I");
         return prepareMethod != nullptr;

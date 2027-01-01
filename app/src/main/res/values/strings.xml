@@ -262,11 +262,13 @@
     <string name="storage_small_percent" formatted="false">&lt;0.01%</string>
     <string name="storage_pending_value" translatable="false">—</string>
     <string name="storage_calculating">Calculating…</string>
-    <string name="storage_incomplete">Some albums are inaccessible and are excluded from the total.</string>
+    <string name="storage_incomplete">Some albums are inaccessible and are excluded from the total</string>
     <string name="storage_read_failed">Could not calculate storage usage</string>
     <string name="storage_retry">Retry</string>
     <string name="storage_clear_cache">Clear cache</string>
-    <string name="storage_clear_message">Clear cached web content, album thumbnails, and expired temporary files? Your albums, browsing history, and settings will be kept.</string>
+    <string name="storage_clear_message">"Clear cached web content, album thumbnails, and expired temporary files? Your
+        personal data will be kept. "
+    </string>
     <string name="storage_clearing">Clearing cache…</string>
     <string name="storage_cleared">Freed %1$s</string>
     <string name="storage_clear_failed">Could not clear all cached files</string>

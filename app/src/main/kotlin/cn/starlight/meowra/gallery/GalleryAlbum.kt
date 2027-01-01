@@ -131,6 +131,8 @@ internal data class GalleryImage(
     val savedAtMillis: Long,
     val sensitive: Boolean = false,
     val durationMillis: Long = 0L,
+    // 只影响快滑排队，不参与索引、查重和缓存有效性判断
+    val previewBytes: Long = 0L,
 ) {
     val isVideo = mime.startsWith("video/", ignoreCase = true)
     val encrypted = file.extension == GalleryEncryption.extension

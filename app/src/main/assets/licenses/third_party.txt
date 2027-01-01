@@ -1,0 +1,155 @@
+Meowra 第三方许可与声明
+
+本目录保留组件附带的许可原文。共享的 Apache License 2.0 正文见 apache_2_0.txt。
+
+原生组件
+--------
+This software is based in part on the work of the Independent JPEG Group.
+
+libjpeg-turbo 3.2.2 · The libjpeg-turbo Project
+libjpeg-turbo/LICENSE.md
+libjpeg-turbo/README.ijg
+
+Android NDK 28.2.13676358 · LLVM Project
+compiler-rt、libc++、libc++abi 等运行库的许可见 android_ndk_llvm.txt
+
+字体、图标与效果
+----------------
+Google Sans Flex · The Google Sans Flex Authors · google_sans_flex_ofl.txt
+Material Design Icons · Google · material_design_icons_apache_2.txt
+AndroidLiquidGlass · Kyant · android_liquid_glass_apache_2.txt
+
+随库提供的许可与声明
+--------------------
+Jackson Core · FasterXML · jackson-core.txt
+FastDoubleParser · FastDoubleParser-LICENSE.txt、FastDoubleParser-ThirdParty-LICENSE.txt
+Schubfach · Schubfach-LICENSE.txt
+MaterialKolor · Jordon de Hoog · materialkolor_mit.txt
+Material Color Utilities · Google · material_color_utilities_apache_2.txt
+AndroidX WebKit 中的 Chromium 接口 · Chromium Authors · chromium_bsd.txt
+Kotlin 时间处理所参考的 ThreeTenBP · threetenbp_bsd.txt
+OkHttp 的公共后缀数据 · Public Suffix List · okhttp_public_suffix_mpl_2.txt
+OkHttp 的 IDNA 映射数据 · © 2023 Unicode®, Inc. · unicode_v3.txt
+https://github.com/lysine-dev/okhttp/blob/parent-5.5.1/okhttp-idna-mapping-table/src/main/resources/okhttp3/internal/idna/IdnaMappingTable.txt
+
+Android 运行依赖
+----------------
+以下按 Gradle 组件列出，包含间接依赖。MaterialKolor 的 Kotlin 实现使用 MIT 许可，
+上游 Material Color Utilities 及其余组件使用 Apache License 2.0，附加声明见上文。
+
+androidx.activity:activity-compose:1.13.1
+androidx.activity:activity-ktx:1.13.1
+androidx.activity:activity:1.13.1
+androidx.annotation:annotation-experimental:1.4.1
+androidx.annotation:annotation-jvm:1.10.0
+androidx.appcompat:appcompat-resources:1.2.0
+androidx.appcompat:appcompat:1.2.0
+androidx.arch.core:core-common:2.2.0
+androidx.arch.core:core-runtime:2.2.0
+androidx.autofill:autofill:1.0.0
+androidx.biometric:biometric:1.4.0
+androidx.collection:collection-jvm:1.7.0
+androidx.collection:collection-ktx:1.7.0
+androidx.compose.animation:animation-android:1.14.0-alpha03
+androidx.compose.animation:animation-core-android:1.14.0-alpha03
+androidx.compose.foundation:foundation-android:1.14.0-alpha03
+androidx.compose.foundation:foundation-layout-android:1.14.0-alpha03
+androidx.compose.material3:material3-android:1.6.0-alpha03
+androidx.compose.material3:material3-ripple-android:1.6.0-alpha03
+androidx.compose.material:material-ripple-android:1.13.0-alpha03
+androidx.compose.runtime:runtime-android:1.14.0-alpha03
+androidx.compose.runtime:runtime-annotation-android:1.14.0-alpha03
+androidx.compose.runtime:runtime-retain-android:1.14.0-alpha03
+androidx.compose.runtime:runtime-saveable-android:1.14.0-alpha03
+androidx.compose.ui:ui-android:1.14.0-alpha03
+androidx.compose.ui:ui-geometry-android:1.14.0-alpha03
+androidx.compose.ui:ui-graphics-android:1.14.0-alpha03
+androidx.compose.ui:ui-text-android:1.14.0-alpha03
+androidx.compose.ui:ui-unit-android:1.14.0-alpha03
+androidx.compose.ui:ui-util-android:1.14.0-alpha03
+androidx.concurrent:concurrent-futures:1.1.0
+androidx.core:core-ktx:1.20.0-rc01
+androidx.core:core-viewtree:1.0.0
+androidx.core:core:1.20.0-rc01
+androidx.cursoradapter:cursoradapter:1.0.0
+androidx.customview:customview-poolingcontainer:1.0.0
+androidx.customview:customview:1.0.0
+androidx.drawerlayout:drawerlayout:1.0.0
+androidx.emoji2:emoji2:1.7.0
+androidx.exifinterface:exifinterface:1.4.2
+androidx.fragment:fragment:1.6.2
+androidx.graphics:graphics-path:1.1.0
+androidx.graphics:graphics-shapes-android:1.1.0
+androidx.interpolator:interpolator:1.0.0
+androidx.lifecycle:lifecycle-common-java8:2.11.0
+androidx.lifecycle:lifecycle-common-jvm:2.11.0
+androidx.lifecycle:lifecycle-livedata-core-ktx:2.11.0
+androidx.lifecycle:lifecycle-livedata-core:2.11.0
+androidx.lifecycle:lifecycle-livedata:2.11.0
+androidx.lifecycle:lifecycle-process:2.11.0
+androidx.lifecycle:lifecycle-runtime-android:2.11.0
+androidx.lifecycle:lifecycle-runtime-compose-android:2.11.0
+androidx.lifecycle:lifecycle-runtime-ktx-android:2.11.0
+androidx.lifecycle:lifecycle-viewmodel-android:2.11.0
+androidx.lifecycle:lifecycle-viewmodel-compose-android:2.11.0
+androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.0
+androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.0
+androidx.lifecycle:lifecycle-viewmodel:2.11.0
+androidx.loader:loader:1.0.0
+androidx.navigationevent:navigationevent-android:1.2.0
+androidx.navigationevent:navigationevent-compose-android:1.2.0
+androidx.profileinstaller:profileinstaller:1.4.0
+androidx.savedstate:savedstate-android:1.6.0-rc01
+androidx.savedstate:savedstate-compose-android:1.6.0-rc01
+androidx.savedstate:savedstate-ktx:1.6.0-rc01
+androidx.startup:startup-runtime:1.2.0
+androidx.tracing:tracing:1.2.0
+androidx.vectordrawable:vectordrawable-animated:1.1.0
+androidx.vectordrawable:vectordrawable:1.1.0
+androidx.versionedparcelable:versionedparcelable:1.1.1
+androidx.viewpager:viewpager:1.0.0
+androidx.webkit:webkit:1.18.0
+androidx.window:window-core-android:1.5.0
+androidx.window:window:1.5.0
+com.fasterxml.jackson.core:jackson-core:2.23.1
+com.google.guava:listenablefuture:1.0
+com.materialkolor:material-color-utilities-android:6.1.0
+com.squareup.okhttp3:okhttp-android:5.5.1
+com.squareup.okio:okio-jvm:3.19.0
+dev.drewhamilton.poko:poko-annotations-jvm:0.23.2
+io.github.libxposed:interface:102.0.0
+io.github.libxposed:service:102.0.0
+org.jetbrains.androidx.lifecycle:lifecycle-common-jvm:2.11.0
+org.jetbrains.androidx.lifecycle:lifecycle-runtime-android:2.11.0
+org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose-android:2.11.0
+org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-android:2.11.0
+org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose-android:2.11.0
+org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.0
+org.jetbrains.compose.animation:animation-android:1.13.0
+org.jetbrains.compose.animation:animation-core-android:1.13.0
+org.jetbrains.compose.foundation:foundation-android:1.13.0
+org.jetbrains.compose.foundation:foundation-layout-android:1.13.0
+org.jetbrains.compose.runtime:runtime-android:1.13.0
+org.jetbrains.compose.runtime:runtime-saveable-android:1.13.0
+org.jetbrains.compose.ui:ui-android:1.13.0
+org.jetbrains.compose.ui:ui-geometry-android:1.13.0
+org.jetbrains.compose.ui:ui-graphics-android:1.13.0
+org.jetbrains.compose.ui:ui-text-android:1.13.0
+org.jetbrains.compose.ui:ui-unit-android:1.13.0
+org.jetbrains.compose.ui:ui-util-android:1.13.0
+org.jetbrains.kotlin:kotlin-stdlib:2.5.0
+org.jetbrains.kotlinx:kotlinx-collections-immutable-jvm:0.5.2
+org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0
+org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0
+org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0
+org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.13.0
+org.jetbrains:annotations:23.0.0
+org.jspecify:jspecify:1.0.0
+top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-core-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-icons-symbol-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-material-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-nav-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-squircle-android:0.9.5-rc08
+top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc08

@@ -16,13 +16,13 @@
 
 ## 功能介绍
 
-- **随机看图**　可以同时启用多个图片源。想多看某个图源的内容，就调高它的权重。
-- **Pixiv 查询**　用作品编号、链接或分享文本查看原图，多图作品可以逐页翻看和保存。
-- **历史记录**　每次浏览单独保存。只记链接更省空间，保存图片则能离线回看。
+- **随机看图**　可以启用多个图片源，支持按权重随机抽取、JSON 直接解析为图片等功能。
+- **图片查询**　用 Pixiv UID、链接或分享文本查看原图，多图作品可以逐页翻看和保存。
+- **历史记录**　每次浏览单独保存。可以只记链接更省空间，保存图片则能离线回看。
 - **本地图库**　用相册整理图片和视频，支持查重、批量移动、私密相册和整册导出。
-- **存储管理**　在「设置 → 管理存储」查看各类数据占用的空间，清理缓存会保留相册和浏览历史。
-- **外观主题**　支持 Material 和 MIUIX，也有精心设计的自定义主题。
-- **应用联动**　配合 LSPosed，可以在其他应用里快捷使用 Meowra 的功能。
+- **存储管理**　在查看各类数据占用的空间，还可以清理应用产生的缓存。
+- **外观主题**　支持 Material 和 Miuix，也有精心设计的自定义主题。
+- **应用联动**　配合 Xposed，可以在其他应用里快捷使用软件的功能。
 
 ## 使用教程
 
@@ -97,3 +97,16 @@
 第三方依赖、字体和图标的许可信息见「设置 → 关于 → 引用」及[随附的许可文件](app/src/main/assets/licenses)。
 
 喜欢主页的插画？可以去[画师的 Pixiv 主页](https://www.pixiv.net/users/1688603)看看更多作品。
+
+<p align="center">
+  <img src="app/src/main/assets/astra.svg" width="480" alt="Accelerated by GPT-6.3 Astra">
+</p>
+
+<p align="center">
+  <a href="https://www.star-history.com/?repos=OpenStarlight%2FMeowra&amp;type=date&amp;legend=top-left">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=OpenStarlight/Meowra&amp;type=date&amp;theme=dark&amp;legend=top-left">
+      <img src="https://api.star-history.com/chart?repos=OpenStarlight/Meowra&amp;type=date&amp;legend=top-left" width="640" alt="Meowra 的 GitHub Star 历史趋势">
+    </picture>
+  </a>
+</p>

@@ -37,3 +37,5 @@ endif()
 
 target_include_directories(meowra SYSTEM PRIVATE "${jpegDir}/source/src" "${jpegDir}/build")
 target_link_libraries(meowra PRIVATE "${jpegDir}/build/libjpeg.a" jnigraphics)
+# 在静态库实际申请内存前核对渐进解码预算
+target_link_options(meowra PRIVATE "-Wl,--wrap=jpeg_get_small,--wrap=jpeg_get_large")

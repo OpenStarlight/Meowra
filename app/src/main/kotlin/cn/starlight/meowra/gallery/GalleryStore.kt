@@ -1201,7 +1201,10 @@ internal class GalleryStore(context: Context) {
             }
         }
         storage.sizes.remember(file, size)
-        val image = GalleryImage(id, imageName(cleanName.ifEmpty { id }, extension), type, file, false, System.currentTimeMillis())
+        val image = GalleryImage(
+            id, imageName(cleanName.ifEmpty { id }, extension), type, file, false, System.currentTimeMillis(),
+            previewBytes = if (encrypted || RootGalleryFiles.contains(file)) 0L else size,
+        )
         return if (image.isVideo) image.copy(durationMillis = duration.takeIf { it > 0 } ?: image.videoDuration()) else image
     }
 
@@ -1373,6 +1376,7 @@ internal class GalleryStore(context: Context) {
                 ?: if (RootGalleryFiles.contains(file)) 0L else file.lastModified(),
             sensitive = image.sensitive,
             durationMillis = image.durationMillis,
+            previewBytes = if (file.extension == GalleryEncryption.extension) 0L else info?.size() ?: 0L,
         )
     }
 

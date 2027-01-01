@@ -74,6 +74,8 @@ android {
     }
 
     packaging.resources.merges += "META-INF/xposed/*"
+    // 由安装器把 RootAccess 解压到应用不可写的原生库目录
+    packaging.jniLibs.useLegacyPackaging = true
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21

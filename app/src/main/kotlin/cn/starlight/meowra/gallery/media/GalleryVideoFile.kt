@@ -21,11 +21,13 @@ internal abstract class BufferedGalleryVideoFile(
     private val buffers = Array(2) { ByteArray(0) }
     private val indices = longArrayOf(-1L, -1L)
     private var recent = 0
+    private var closed = false
 
     protected abstract fun readBlock(index: Long, length: Int, reuse: ByteArray): ByteArray
 
+    @Synchronized
     final override fun readFully(position: Long, buffer: ByteArray, offset: Int, count: Int) {
-        if (position < 0 || count < 0 || position > size - count || offset < 0 || offset > buffer.size - count) throw IOException()
+        if (closed || position < 0 || count < 0 || position > size - count || offset < 0 || offset > buffer.size - count) throw IOException()
         var copied = 0
         while (copied < count) {
             val index = (position + copied) / blockSize
@@ -45,7 +47,9 @@ internal abstract class BufferedGalleryVideoFile(
         }
     }
 
+    @Synchronized
     override fun close() {
+        closed = true
         buffers.forEach { it.fill(0) }
     }
 }

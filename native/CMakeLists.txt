@@ -31,7 +31,20 @@ add_library(meowra SHARED
 target_include_directories(meowra PRIVATE src)
 target_link_options(meowra PRIVATE "-Wl,--exclude-libs,ALL")
 include(cmake/Jpeg.cmake)
-set_target_properties(meowra PROPERTIES
+# 用 APK 的原生库目录分发独立的 PIE 程序，应用进程不加载它
+add_executable(RootAccess
+    src/Feature/RootAccess/RootAccess.cpp
+    src/Feature/RootAccess/GalleryFiles.cpp
+    src/Feature/RootAccess/GalleryFiles.h
+)
+set_target_properties(RootAccess PROPERTIES
+    OUTPUT_NAME "libmeowra_root.so"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}"
+    POSITION_INDEPENDENT_CODE ON
+)
+target_compile_definitions(RootAccess PRIVATE _FILE_OFFSET_BITS=64)
+target_compile_options(RootAccess PRIVATE -fno-exceptions -fno-rtti -Wall -Wextra)
+set_target_properties(meowra RootAccess PROPERTIES
     CXX_STANDARD 23
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
@@ -43,9 +56,11 @@ if(MEOWRA_VISUAL_STUDIO)
     # VS 的 Android 解析器只认到 C++20，Clang 以最后的 C++23 选项为准
     set(CMAKE_CXX23_STANDARD_COMPILE_OPTION "-std=c++20;${CMAKE_CXX23_STANDARD_COMPILE_OPTION}")
     target_compile_options(meowra PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/cmake/IntelliSense.h")
+    target_compile_options(RootAccess PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/cmake/IntelliSense.h")
     get_target_property(meowraSources meowra SOURCES)
-    source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${meowraSources})
-    set_property(TARGET meowra PROPERTY EXCLUDE_FROM_ALL TRUE)
+    get_target_property(rootSources RootAccess SOURCES)
+    source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${meowraSources} ${rootSources})
+    set_property(TARGET meowra RootAccess PROPERTY EXCLUDE_FROM_ALL TRUE)
     add_custom_target(apk ALL
         COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/../gradlew.bat" :app:assembleDebug
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."

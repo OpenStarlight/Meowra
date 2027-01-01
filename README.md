@@ -63,7 +63,7 @@
 
 ## 开发指引
 
-[`app/`](app/) 是 Kotlin 和 Jetpack Compose 应用，Xposed 模块声明和保留规则集中在 [`app/xposed/`](app/xposed/)。[`native/`](native/) 是 C++23 原生库。Gradle 通过 CMake 和 Android NDK 编译原生库，并将 `libmeowra.so` 打包进 APK。
+[`app/`](app/) 是 Kotlin 和 Jetpack Compose 应用，Xposed 模块声明和保留规则集中在 [`app/xposed/`](app/xposed/)。[`native/`](native/) 是 C++23 工程。Gradle 通过 CMake 和 Android NDK 编译 `libmeowra.so` 和隐蔽图库的独立辅助程序 [RootAccess](native/src/Feature/RootAccess/)，一并打包进 APK。
 
 准备好 JDK 21，通过 Android SDK Manager 安装 SDK Platform 37.2、Build-Tools 37.0.0、NDK (Side by side) 28.2.13676358 和 CMake 3.22.1。设置 `ANDROID_HOME` 或在项目根目录的 `local.properties` 中指定 `sdk.dir`。
 
@@ -76,13 +76,13 @@
 
 生成的 APK 位于 `app/build/outputs/apk/debug/`。阅读源码可以从 [MainActivity.kt](app/src/main/kotlin/cn/starlight/meowra/activity/MainActivity.kt) 开始，依赖版本见 [gradle/libs.versions.toml](gradle/libs.versions.toml)。
 
-[MeowraApplication](app/src/main/kotlin/cn/starlight/meowra/MeowraApplication.kt) 在进程启动时加载必需的 `libmeowra.so`，加载或 JNI 注册失败会导致应用启动崩溃。
+[MeowraApplication](app/src/main/kotlin/cn/starlight/meowra/MeowraApplication.kt) 在进程启动时加载必需的 `libmeowra.so`，加载或 JNI 注册失败会导致应用启动崩溃。`RootAccess` 以 `libmeowra_root.so` 文件名安装，隐蔽图库按需通过 `su` 授权启动。普通相册无需 Root。
 
 ### 用 Visual Studio 2026 开发 C++
 
 首次开发或升级原生依赖后，先在项目根目录运行上面的 Gradle 调试版构建命令，准备依赖的头文件。VS 已打开时，重新配置 CMake 即可读取新路径，无需另装 NuGet 或 vcpkg 包。
 
-在 VS 中选择「文件 → 打开 → 文件夹」，打开 `native/`，选择 `Android ARM64 · Debug` 预设。在「解决方案资源管理器」切到「CMake 目标视图」即可查看 `meowra`。选择「全部生成」会调用 Gradle 构建调试版 APK，ARM64 预设仅用于编辑配置，不限制 APK 支持的架构。
+在 VS 中选择「文件 → 打开 → 文件夹」，打开 `native/`，选择 `Android ARM64 · Debug` 预设。在「解决方案资源管理器」切到「CMake 目标视图」即可查看 `meowra` 和 `RootAccess`。选择「全部生成」会调用 Gradle 构建调试版 APK，ARM64 预设仅用于编辑配置，不限制 APK 支持的架构。
 
 在「文件夹视图」中可以浏览完整的 [src 目录](native/src/)，包括预留的功能目录。各目录的分工见[原生改造计划](NativeRewritePlan.md#engineering)。新增源文件时更新 [CMakeLists.txt](native/CMakeLists.txt)。
 

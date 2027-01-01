@@ -27,6 +27,10 @@ internal object RootGalleryFiles {
         file.absolutePath == directory.path || file.absolutePath.startsWith("${directory.path}/")
 
     fun prepare() {
+        RootAccess.connect()?.use {
+            it.prepare()
+            return
+        }
         RootCommand(
             "prepare directories",
             $$"""
@@ -48,20 +52,40 @@ internal object RootGalleryFiles {
         ).use { it.finish() }
     }
 
-    fun storageBytes(): Long = RootCommand(
+    fun storageBytes(): Long = RootAccess.connect()?.use { it.storageBytes() } ?: RootCommand(
         "measure gallery", "$fileChecks\nexec /system/bin/du -sk '${directory.path}'",
     ).use { command ->
         val size = command.input.bufferedReader().readLine()?.trimStart()?.takeWhile { it.isDigit() }?.toLongOrNull()
         command.finish()
-        (size ?: throw IOException()) * 1024L
+        (size?.takeIf { it in 0..Long.MAX_VALUE / 1024 } ?: throw IOException()) * 1024L
     }
 
     fun existingFiles(files: Collection<File>): Set<File> = inspectFiles(files, hash = false).keys
 
-    fun checksums(files: Collection<File>): Map<File, String> = inspectFiles(files, hash = true)
+    fun checksums(files: Collection<File>, session: RootAccess? = null): Map<File, String> =
+        inspectFiles(files, hash = true, session)
 
-    private fun inspectFiles(files: Collection<File>, hash: Boolean): Map<File, String> {
+    private fun inspectFiles(files: Collection<File>, hash: Boolean, session: RootAccess? = null): Map<File, String> {
+        if (files.isEmpty()) return emptyMap()
         val paths = files.associateBy { checkedPath(it).path }
+        val owned = if (session == null) RootAccess.connect(120) else null
+        owned.use {
+            val access = session ?: it ?: return@use
+            return buildMap {
+                for (chunk in paths.values.asSequence().chunked(32)) {
+                    if (hash) {
+                        for (file in chunk) {
+                            access.checksum(file)?.let { put(file, Base64.encodeToString(it, Base64.NO_WRAP)) }
+                            access.nextFile()
+                        }
+                    } else {
+                        val mask = access.existing(chunk)
+                        for ((i, file) in chunk.withIndex()) if (mask and (1L shl i) != 0L) put(file, "")
+                        access.nextFile()
+                    }
+                }
+            }
+        }
         val inspect = if (hash) {
             $$"""
                 digest="$(/system/bin/toybox sha256sum < "$file")" || exit 1
@@ -105,6 +129,17 @@ internal object RootGalleryFiles {
     fun openIndex(file: File): InputStream? = openFile(file, allowMissing = true)
 
     private fun openFile(file: File, allowMissing: Boolean): InputStream? {
+        checkedPath(file)
+        RootAccess.connect(120)?.let { access ->
+            try {
+                val stream = access.open(file, allowMissing, single = true)
+                if (stream == null) access.close()
+                return stream
+            } catch (error: Throwable) {
+                runCatching { access.close() }.onFailure(error::addSuppressed)
+                throw error
+            }
+        }
         val onMissing = if (allowMissing) "printf '\n'; exit $?" else "exit 1"
         val command = RootCommand("read file", fileScript(file, $$"""
             if ! check_file "$file"; then
@@ -148,6 +183,15 @@ internal object RootGalleryFiles {
     }
 
     fun openVideo(file: File): GalleryVideoFile {
+        checkedPath(file)
+        RootAccess.connect()?.let { access ->
+            try {
+                return access.video(file)
+            } catch (error: Throwable) {
+                runCatching { access.close() }.onFailure(error::addSuppressed)
+                throw error
+            }
+        }
         val blockSize = 512 * 1024
         val command = RootCommand("read video", fileScript(file, $$"""
             check_file "$file" || exit 1
@@ -183,6 +227,18 @@ internal object RootGalleryFiles {
     }
 
     fun readFiles(files: Collection<File>, consume: (File, InputStream) -> Unit) {
+        if (files.isEmpty()) return
+        RootAccess.connect(120)?.use { access ->
+            for (chunk in files.asSequence().chunked(32)) {
+                for (file in chunk) {
+                    val source = access.open(file) ?: throw IOException()
+                    source.use { consume(file, it) }
+                    if (!source.complete) throw IOException("Incomplete gallery batch entry")
+                    access.nextFile()
+                }
+            }
+            return
+        }
         for (chunk in files.chunked(32)) {
             RootCommand("read files", $$"""
                 $$fileChecks
@@ -253,6 +309,11 @@ internal object RootGalleryFiles {
     }
 
     fun writeAtomically(file: File, write: (OutputStream) -> Unit) {
+        checkedPath(file)
+        RootAccess.connect(120)?.use {
+            it.write(file, write = write)
+            return
+        }
         val temporary = File(file.absoluteFile.parentFile, ".gallery-${UUID.randomUUID()}")
         val temp = "temporary='${temporary.path}'"
         var published = false
@@ -274,7 +335,8 @@ internal object RootGalleryFiles {
                 $$temp
                 check_file "$temporary" || exit 1
                 check_file "$file"
-                /system/bin/mv -f "$temporary" "$file" || exit 1
+                /system/bin/mv $${if (file.parentFile == imageDirectory) "-n" else "-f"} "$temporary" "$file" || exit 1
+                [ ! -e "$temporary" ] && [ ! -L "$temporary" ] || exit 1
                 """.trimIndent()), discardOutput = true).use { it.finish() }
             published = true
         } finally {
@@ -287,8 +349,23 @@ internal object RootGalleryFiles {
         }
     }
 
-    fun copyFrom(files: Map<File, Pair<File, String>>): Long {
-        data class Copy(val source: File, val target: File, val temporary: File, val digest: String, val size: Long)
+    fun copyFrom(
+        files: Map<File, Pair<File, String>>, access: RootAccess?, onSealed: ((File, Long) -> Unit)?,
+    ): Long {
+        data class Copy(val source: File, val target: File, val digest: ByteArray, val size: Long) {
+            fun transfer(output: OutputStream, buffer: ByteArray) {
+                source.inputStream().use { input ->
+                    var remaining = size
+                    while (remaining > 0) {
+                        val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                        if (read <= 0) throw IOException()
+                        output.write(buffer, 0, read)
+                        remaining -= read
+                    }
+                    if (input.read() != -1) throw IOException()
+                }
+            }
+        }
 
         val copies = files.map { (source, destination) ->
             val (target, expectedChecksum) = destination
@@ -297,10 +374,10 @@ internal object RootGalleryFiles {
             val checksum = Base64.decode(expectedChecksum, Base64.NO_WRAP)
             if (checksum.size != 32 || Base64.encodeToString(checksum, Base64.NO_WRAP) != expectedChecksum) throw IOException()
             val output = checkedPath(target)
-            val temporary = File(output.parentFile, ".gallery-${UUID.randomUUID()}")
-            Copy(input, output, temporary, checksum.toHexString(), input.length())
+            if (output.parentFile != imageDirectory) throw IOException()
+            Copy(input, output, checksum, input.length())
         }
-        val batchSupported = copies.size > 1 && RootCommand("check copy capabilities", """
+        val batchSupported = access != null || copies.size > 1 && RootCommand("check copy capabilities", """
             if /system/bin/toybox dd iflag=count_bytes count=0 status=none < /dev/null > /dev/null; then
                 printf 1
             else
@@ -326,9 +403,20 @@ internal object RootGalleryFiles {
                 batchBytes += copies[end++].size
             }
             val batch = copies.subList(start, end)
+            if (access != null) {
+                val session = if (start == 0) access else RootAccess.connect(120) ?: throw IOException()
+                session.use {
+                    for (copy in batch) {
+                        session.write(copy.target, copy.digest, onSealed) { output -> copy.transfer(output, buffer) }
+                    }
+                }
+                copied += batchBytes
+                continue
+            }
             val commands = batch.joinToString("\n") { copy ->
                 val limit = if (batchSupported) " iflag=count_bytes count=${copy.size}" else ""
-                "copy_file '${copy.target.path}' '${copy.temporary.path}' '${copy.digest}' ${copy.size}$limit"
+                val temporary = File(imageDirectory, ".gallery-${UUID.randomUUID()}")
+                "copy_file '${copy.target.path}' '${temporary.path}' '${copy.digest.toHexString()}' ${copy.size}$limit"
             }
             RootCommand("copy files into gallery", $$"""
                 $$fileChecks
@@ -363,18 +451,7 @@ internal object RootGalleryFiles {
             ).use { command ->
                 try {
                     command.output.use { output ->
-                        for (copy in batch) {
-                            copy.source.inputStream().use { input ->
-                                var remaining = copy.size
-                                while (remaining > 0) {
-                                    val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                                    if (read < 0) throw IOException()
-                                    output.write(buffer, 0, read)
-                                    remaining -= read
-                                }
-                                if (input.read() != -1) throw IOException()
-                            }
-                        }
+                        for (copy in batch) copy.transfer(output, buffer)
                     }
                 } catch (exception: IOException) {
                     runCatching { command.finish() }
@@ -392,8 +469,15 @@ internal object RootGalleryFiles {
         return true
     }
 
-    fun delete(files: Collection<File>) {
-        val paths = files.map { checkedPath(it).path }.distinct()
+    fun delete(files: Collection<File>, owners: Map<String, Long>? = null, session: RootAccess? = null) {
+        if (files.isEmpty()) return
+        val paths = files.map { checkedPath(it) }.distinct()
+        if (session != null) return session.delete(paths, owners)
+        RootAccess.connect()?.use {
+            it.delete(paths, owners)
+            return
+        }
+        if (owners != null) throw IOException()
         for (chunk in paths.chunked(32)) {
             RootCommand(
                 "delete files",
@@ -409,7 +493,7 @@ internal object RootGalleryFiles {
         }
     }
 
-    private fun checkedPath(file: File): File {
+    internal fun checkedPath(file: File): File {
         val path = file.absoluteFile
         if (path != File(directory, "albums.json") && (path.parentFile != imageDirectory || !imageName.matches(path.name))) {
             throw IOException()
@@ -430,15 +514,16 @@ internal object RootGalleryFiles {
         }
     """.trimIndent()
 
-    private class RootCommand(
+    internal class RootCommand(
         private val operation: String,
         script: String,
         discardOutput: Boolean = false,
         private val timeoutSeconds: Long = 25,
+        native: Boolean = false,
     ) : Closeable {
         private val startedAt = System.nanoTime()
         private var exitReported = false
-        private val process = ProcessBuilder("su", "-c", $$"""
+        private val process = ProcessBuilder("su", "-c", if (native) script else $$"""
             [ "$(/system/bin/id -u)" = 0 ] || exit 1
             check_directory() {
                 [ ! -L "$1" ] && [ -d "$1" ] && [ -r "$1" ] && [ -w "$1" ] && [ -x "$1" ] &&
@@ -468,12 +553,14 @@ internal object RootGalleryFiles {
         val output: OutputStream get() = process.outputStream
 
         fun finish() {
-            val remaining = timeout.getDelay(TimeUnit.NANOSECONDS).coerceAtLeast(0L)
-            if (!process.waitFor(remaining, TimeUnit.NANOSECONDS)) {
-                Log.w("RootGallery", "$operation still running at its deadline")
-                throw IOException()
-            }
-            if (reportExit() != 0) throw IOException()
+            if (awaitExit() != 0) throw IOException()
+        }
+
+        fun awaitExit(): Int {
+            // 超时由独立定时器终止进程，直接等退出通知，避开 Android 带超时等待的 100 ms 轮询
+            if (timeout.isCancelled) renewDeadline()
+            process.waitFor()
+            return reportExit()
         }
 
         private fun reportExit(): Int {

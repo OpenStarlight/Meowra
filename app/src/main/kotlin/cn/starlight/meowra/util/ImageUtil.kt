@@ -10,11 +10,13 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.unit.IntSize
 import androidx.exifinterface.media.ExifInterface
+import java.io.BufferedInputStream
 import java.io.File
-import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
+import kotlinx.coroutines.CancellationException
 
 internal fun decodeImageBitmap(context: Context, uri: Uri, maxSize: Int = 2560): Bitmap? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -46,16 +48,23 @@ internal fun IntSize.centerCrop(sourceWidth: Int, sourceHeight: Int): Rect {
     return Rect(left, top, left + w, top + h)
 }
 
+private fun editLimit(width: Int, height: Int, pixels: Long): Int {
+    val scale = sqrt(pixels.toDouble() / (width.toLong() * height)).coerceAtMost(1.0)
+    return (maxOf(width, height) * scale).toInt().coerceAtLeast(1)
+}
+
 @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
 private fun decodeImageSource(
     source: ImageDecoder.Source, maxWidth: Int, maxHeight: Int, fitWidth: Boolean = false, tileSize: IntSize? = null,
+    editPixels: Long? = null,
 ): Bitmap =
     ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         val size = info.size
         val zoom = if (fitWidth) imageFitWidthZoom(maxWidth, maxHeight, size.width.toFloat() / size.height) else 1f
+        val limit = editPixels?.let { editLimit(size.width, size.height, it) }
         val scale = tileSize?.previewScale(size.width, size.height)
-            ?: minOf(1f, maxWidth.toFloat() / size.width, maxHeight * zoom / size.height)
+            ?: minOf(1f, (limit ?: maxWidth).toFloat() / size.width, (limit ?: maxHeight) * zoom / size.height)
         val width = (size.width * scale).roundToInt().coerceAtLeast(1)
         val height = (size.height * scale).roundToInt().coerceAtLeast(1)
         if (scale < 1f) decoder.setTargetSize(width, height)
@@ -68,44 +77,57 @@ internal fun decodeImageBitmap(
     fitHeight: Int? = null,
     fitWidth: Boolean = false,
     tileSize: IntSize? = null,
+    editPixels: Long? = null,
     openStream: (() -> InputStream)? = null,
 ): Bitmap? {
     if (openStream == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        return decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null, tileSize)
+        return decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null, tileSize, editPixels)
     }
-    fun open() = openStream?.invoke() ?: file.inputStream()
-    return open().buffered().use { input ->
-        // 尺寸、方向和像素解码共用一次文件读取，文件头过大时再重新打开
-        input.mark(256 * 1024)
-        val shared = object : FilterInputStream(input) {
-            override fun close() = Unit
-        }
-        decodeImageStream(maxSize, fitHeight, fitWidth, tileSize) { headerOnly ->
-            try {
-                input.reset()
-                if (!headerOnly) input.mark(0)
-                shared
-            } catch (_: IOException) {
-                input.close()
-                open()
-            }
-        }
-    }
+    return decodeImageStream(maxSize, fitHeight, fitWidth, tileSize, editPixels) { openStream?.invoke() ?: file.inputStream() }
 }
 
 internal fun decodeImageStream(
-    maxSize: Int, fitHeight: Int?, fitWidth: Boolean, tileSize: IntSize? = null, open: (headerOnly: Boolean) -> InputStream?,
+    maxSize: Int, fitHeight: Int?, fitWidth: Boolean, tileSize: IntSize? = null, editPixels: Long? = null,
+    open: () -> InputStream?,
 ): Bitmap? {
-    fun decode(options: BitmapFactory.Options) = open(options.inJustDecodeBounds)?.use { BitmapFactory.decodeStream(it, null, options) }
-
-    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    decode(options)
-    if (options.outWidth <= 0 || options.outHeight <= 0) return null
-    val orientation = runCatching {
-        open(true)?.buffered()?.use {
-            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    val input = BufferedInputStream(open() ?: return null)
+    return input.use {
+        // 历史压缩流、内容 URI 和图库流共用同一份前缀，超过窗口时才重开
+        input.mark(256 * 1024)
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeStream(input, null, options)
+        if (options.outWidth <= 0 || options.outHeight <= 0) return null
+        fun rewind(): InputStream? = try {
+            input.reset()
+            input
+        } catch (_: IOException) {
+            input.close()
+            open()
         }
-    }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+        val orientation = try {
+            rewind()?.let { source ->
+                try {
+                    imageOrientation(source, options.outMimeType)
+                } finally {
+                    if (source !== input) source.close()
+                }
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        val limit = editPixels?.let { editLimit(options.outWidth, options.outHeight, it) } ?: maxSize
+        val pixels = rewind() ?: return null
+        if (pixels === input) input.mark(0)
+        pixels.use { decodePixels(it, options, orientation, limit, fitHeight, fitWidth, tileSize) }
+    }
+}
+
+private fun decodePixels(
+    input: InputStream, options: BitmapFactory.Options, orientation: Int,
+    maxSize: Int, fitHeight: Int?, fitWidth: Boolean, tileSize: IntSize?,
+): Bitmap? {
     val swapAxes = orientation in ExifInterface.ORIENTATION_TRANSPOSE..ExifInterface.ORIENTATION_ROTATE_270
     val tile = if (swapAxes && tileSize != null) IntSize(tileSize.height, tileSize.width) else tileSize
     val targetHeight = if (fitHeight != null && fitWidth) {
@@ -123,7 +145,7 @@ internal fun decodeImageStream(
         else maxOf(options.outWidth.toDouble() / sourceFitWidth, options.outHeight.toDouble() / sourceFitHeight)
         while (options.inSampleSize * 2L <= ratio) options.inSampleSize *= 2
     }
-    return decode(options)?.let { bitmap ->
+    return BitmapFactory.decodeStream(input, null, options)?.let { bitmap ->
         val transform = Matrix().apply {
             when (orientation) {
                 ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> setScale(-1f, 1f)

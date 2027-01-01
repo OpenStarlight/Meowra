@@ -19,24 +19,59 @@ internal data class GalleryAlbum(
     val sensitive: Boolean = false,
     val isPrivate: Boolean = false,
 ) {
-    val images: List<GalleryImage> = if (imageOrder.isEmpty()) {
-        if (imagesInStorageOrder.none { it.pinned }) imagesInStorageOrder else buildList(imagesInStorageOrder.size) {
-            imagesInStorageOrder.filterTo(this) { it.pinned }
-            imagesInStorageOrder.filterNotTo(this) { it.pinned }
+    @Volatile private var ordered: List<GalleryImage>? = null
+    val images: List<GalleryImage> get() = ordered ?: prepareImages()
+
+    fun prepareImages(previous: GalleryAlbum? = null): List<GalleryImage> {
+        ordered?.let { return it }
+        val source = imagesInStorageOrder
+        val result = when {
+            previous != null && previous.imagesInStorageOrder === source && previous.imageOrder === imageOrder -> previous.images
+            source.size < 2 -> source
+            imageOrder.isEmpty() -> {
+                val firstNormal = source.indexOfFirst { !it.pinned }
+                if (firstNormal < 0 || source.indexOfLast { it.pinned } < firstNormal) source else buildList(source.size) {
+                    source.filterTo(this) { it.pinned }
+                    source.filterNotTo(this) { it.pinned }
+                }
+            }
+            else -> {
+                val positions = MutableObjectIntMap<String>(imageOrder.size)
+                imageOrder.forEachIndexed { index, id -> positions[id] = index + 1 }
+                // 同一位置按存储顺序串起来，置顶与普通项各自从组首填入
+                val heads = IntArray(imageOrder.size + 1)
+                val next = IntArray(source.size)
+                var pinned = 0
+                var sorted = true
+                var last = Int.MAX_VALUE
+                for (i in source.indices.reversed()) {
+                    val photo = source[i]
+                    val rank = positions.getOrDefault(photo.id, 0)
+                    next[i] = heads[rank]
+                    heads[rank] = i + 1
+                    if (photo.pinned) pinned++
+                    val slot = if (photo.pinned) rank else rank + heads.size
+                    if (slot > last) sorted = false
+                    last = slot
+                }
+                if (sorted) source else source.toMutableList().apply {
+                    var top = 0
+                    var normal = pinned
+                    for (head in heads) {
+                        var i = head - 1
+                        while (i >= 0) {
+                            val photo = source[i]
+                            this[if (photo.pinned) top++ else normal++] = photo
+                            i = next[i] - 1
+                        }
+                    }
+                }
+            }
         }
-    } else {
-        // 置顶和普通项分别按已有顺序计数排列，未列入顺序的新图排在各组最前面
-        val positions = MutableObjectIntMap<String>(imageOrder.size)
-        imageOrder.forEachIndexed { index, id -> positions[id] = index + 1 }
-        val groupSize = imageOrder.size + 1
-        val ends = IntArray(groupSize * 2)
-        fun slot(image: GalleryImage) = (if (image.pinned) 0 else groupSize) + positions.getOrDefault(image.id, 0)
-        for (image in imagesInStorageOrder) ends[slot(image)]++
-        for (i in 1 until ends.size) ends[i] += ends[i - 1]
-        imagesInStorageOrder.toMutableList().apply {
-            for (image in imagesInStorageOrder.asReversed()) this[--ends[slot(image)]] = image
-        }
+        ordered = result
+        return result
     }
+
     val coverSource = coverImageId?.let { id -> imagesInStorageOrder.find { it.id == id } }
     val cover = customCover ?: coverSource ?: imagesInStorageOrder.lastOrNull()
 
@@ -64,6 +99,21 @@ internal data class GalleryAlbum(
         val ordered = order.mapNotNullTo(ArrayList(order.size), remaining::remove)
         if (includeNew) ordered.addAll(remaining.values)
         return ordered
+    }
+}
+
+internal class GalleryNameSearch(private val photos: List<GalleryImage>) {
+    private var query = ""
+    private var results = photos
+
+    fun find(text: String): List<GalleryImage> {
+        if (text == query) return results
+        val source = if (text.startsWith(query) && query.lastOrNull()?.isHighSurrogate() != true) results else photos
+        // 数字、标点和汉字等无大小写的查询直接走字符串查找
+        val ignoreCase = text.any { it.isSurrogate() || it.isLowerCase() || it.isUpperCase() || it.isTitleCase() }
+        results = if (text.isEmpty()) photos else source.filter { it.name.contains(text, ignoreCase) }
+        query = text
+        return results
     }
 }
 

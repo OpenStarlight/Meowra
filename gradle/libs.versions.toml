@@ -14,6 +14,7 @@ libxposed = "102.0.0"
 material3 = "1.6.0-alpha03"
 material-color-utilities = "6.1.0"
 miuix = "0.9.5-rc08"
+jacksonCore = "2.23.1"
 okhttp = "5.5.1"
 okio = "3.19.0"
 webkit = "1.18.0"
@@ -35,6 +36,7 @@ miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui", version.ref = "miuix" }
 miuix-nav = { module = "top.yukonga.miuix.kmp:miuix-nav", version.ref = "miuix" }
 miuix-glass = { module = "top.yukonga.miuix.kmp:miuix-glass", version.ref = "miuix" }
 miuix-icons-symbol = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol", version.ref = "miuix" }
+jackson-core = { module = "com.fasterxml.jackson.core:jackson-core", version.ref = "jacksonCore" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 

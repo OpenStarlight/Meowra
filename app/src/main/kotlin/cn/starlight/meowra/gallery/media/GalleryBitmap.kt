@@ -15,11 +15,12 @@ import kotlin.math.ceil
 
 internal fun decodeGalleryBitmap(
     image: GalleryImage, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false, tileSize: IntSize? = null,
+    editPixels: Long? = null,
 ): Bitmap? {
     if (!image.isVideo) {
         return if (image.encrypted || RootGalleryFiles.contains(image.file)) {
-            decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, tileSize) { openGalleryImage(image) }
-        } else decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, tileSize)
+            decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, tileSize, editPixels) { openGalleryImage(image) }
+        } else decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, tileSize, editPixels)
     }
     return image.videoMetadata {
         val edge = if (tileSize == null) maxOf(maxSize, fitHeight ?: 0) else 2 * maxOf(tileSize.width, tileSize.height)

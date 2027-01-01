@@ -33,6 +33,7 @@ private val projectReferences = listOf(
         ProjectReference("AndroidX Annotation", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/annotation"),
         ProjectReference("AndroidX ExifInterface", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/exifinterface"),
         ProjectReference("AndroidX WebKit", "The Android Open Source Project", "Apache-2.0", "https://developer.android.com/jetpack/androidx/releases/webkit"),
+        ProjectReference("Jackson Core", "FasterXML", "Apache-2.0", "https://github.com/FasterXML/jackson-core"),
         ProjectReference("OkHttp", "Square, Inc.", "Apache-2.0", "https://github.com/lysine-dev/okhttp"),
         ProjectReference("Okio", "Square, Inc.", "Apache-2.0", "https://github.com/lysine-dev/okio"),
         ProjectReference("Kotlin", "JetBrains and Kotlin contributors", "Apache-2.0", "https://github.com/JetBrains/kotlin"),

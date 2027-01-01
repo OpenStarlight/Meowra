@@ -136,7 +136,7 @@ internal class BrowserHistoryRecording(
         return object : FilterInputStream(input) {
             private var done = false
             private var received = 0L
-            private val header = ByteArray(512)
+            private val header = ByteArray(if (mime == "image/svg+xml") 512 else 12)
 
             private fun finish(complete: Boolean, overflow: Boolean = false) {
                 if (done) return

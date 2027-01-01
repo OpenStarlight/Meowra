@@ -115,6 +115,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.exifinterface)
     implementation(libs.androidx.webkit)
+    implementation(libs.jackson.core)
     implementation(libs.okhttp)
     implementation(libs.okio)
     compileOnly(libs.libxposed.api)

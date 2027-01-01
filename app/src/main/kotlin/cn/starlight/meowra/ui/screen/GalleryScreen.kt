@@ -120,6 +120,7 @@ import cn.starlight.meowra.R
 import cn.starlight.meowra.gallery.GalleryAlbum
 import cn.starlight.meowra.gallery.GalleryCoverAspect
 import cn.starlight.meowra.gallery.GalleryImage
+import cn.starlight.meowra.gallery.GalleryNameSearch
 import cn.starlight.meowra.gallery.GalleryStorageLocation
 import cn.starlight.meowra.gallery.GalleryStore
 import cn.starlight.meowra.gallery.LocalGallerySettings
@@ -460,11 +461,12 @@ internal fun GalleryAlbumScreen(
         }
     }
     val photoOrder = reorder.reorderedIds
-    val photoGroups = remember(album.images, photoOrder, filtering, photoQuery, duplicateSearch, duplicates) {
-        if (duplicateSearch != null) duplicateSearch.groups(photosById) else {
-            val photos = photoOrder?.mapNotNull(photosById::get) ?: album.images
-            listOf(if (filtering) photos.filter { it.name.contains(photoQuery, ignoreCase = true) } else photos)
-        }
+    val search = remember(album.images, photoOrder) {
+        GalleryNameSearch(photoOrder?.mapNotNull(photosById::get) ?: album.images)
+    }
+    val photoGroups = remember(search, filtering, photoQuery, duplicateSearch, duplicates) {
+        if (duplicateSearch != null) duplicateSearch.groups(photosById)
+        else listOf(search.find(if (filtering) photoQuery else ""))
     }
     val photoCount = remember(photoGroups) { photoGroups.sumOf { it.size } }
     val visibleById = when {

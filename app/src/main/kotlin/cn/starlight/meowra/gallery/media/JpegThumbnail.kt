@@ -9,6 +9,7 @@ import androidx.annotation.Keep
 import androidx.compose.ui.unit.IntSize
 import androidx.exifinterface.media.ExifInterface
 import cn.starlight.meowra.util.centerCrop
+import cn.starlight.meowra.util.exifOrientation
 import cn.starlight.meowra.util.previewScale
 import java.io.File
 import kotlin.math.roundToInt
@@ -29,12 +30,7 @@ internal class JpegThumbnail private constructor(private val tile: IntSize) {
     // 原生解码器回调，按目标尺寸准备位图
     private fun prepare(width: Int, height: Int, exif: ByteArray?): Int {
         if (cancelled) return 0
-        if (exif != null) {
-            val metadata = ExifInterface(exif.inputStream(), ExifInterface.STREAM_TYPE_EXIF_DATA_ONLY)
-            if (metadata.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) != ExifInterface.ORIENTATION_NORMAL ||
-                metadata.getAttributeInt(ExifInterface.TAG_COLOR_SPACE, ExifInterface.COLOR_SPACE_S_RGB) != ExifInterface.COLOR_SPACE_S_RGB ||
-                metadata.hasAttribute(ExifInterface.TAG_XMP)) return 0
-        }
+        if (exif != null && exifOrientation(exif, thumbnail = true) != ExifInterface.ORIENTATION_NORMAL) return 0
         val scale = tile.previewScale(width, height)
         val w = (width * scale).roundToInt().coerceAtLeast(1)
         val h = (height * scale).roundToInt().coerceAtLeast(1)

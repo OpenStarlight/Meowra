@@ -102,7 +102,7 @@ internal object RootGalleryFiles {
 
     fun inputStream(file: File): InputStream = openFile(file, allowMissing = false) ?: throw IOException()
 
-    fun readIndex(file: File): ByteArray? = openFile(file, allowMissing = true)?.use { it.readBytes() }
+    fun openIndex(file: File): InputStream? = openFile(file, allowMissing = true)
 
     private fun openFile(file: File, allowMissing: Boolean): InputStream? {
         val onMissing = if (allowMissing) "printf '\n'; exit $?" else "exit 1"

@@ -9,6 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Android-8.0%2B-21865B?logo=android&amp;logoColor=3DDC84" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/Language-Kotlin-7F52FF?logo=kotlin&amp;logoColor=white" alt="Language: Kotlin">
+  <img src="https://img.shields.io/badge/Language-C%2B%2B-00599C?logo=cplusplus&amp;logoColor=white" alt="Language: C++">
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-2563EB?logo=jetpackcompose&amp;logoColor=white" alt="UI: Jetpack Compose">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-B45309?logo=apache&amp;logoColor=white" alt="License: Apache 2.0"></a>
 </p>

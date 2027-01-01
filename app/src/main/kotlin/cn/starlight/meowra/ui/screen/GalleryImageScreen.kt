@@ -137,14 +137,36 @@ internal fun GalleryImageScreen(
     var initialOrder by rememberSaveable(albumId, initialImageId) {
         mutableStateOf(album.browseOrder(initialImageId, duplicateSearch))
     }
-    val pages = remember(album.images, initialOrder, duplicateSearch) {
-        album.browseImages(initialOrder, includeNew = duplicateSearch == null)
+    val duplicates = duplicateSearch?.result?.groups
+    val available = remember(album.images, initialOrder, duplicateSearch, duplicates) {
+        album.browseImages(initialOrder, includeNew = duplicateSearch == null, duplicateGroups = duplicates)
     }
-    LaunchedEffect(active, pages.isEmpty()) {
-        if (active && pages.isEmpty()) onBack()
-    }
-    val initialPage = remember(pages, initialImageId) { pages.indexOfFirst { it.id == initialImageId }.coerceAtLeast(0) }
+    // 相册索引先于操作回调更新，保留原来的页面直到翻页结束
+    var previousPages by remember(albumId, initialImageId) { mutableStateOf(available) }
+    val removing = available.size < previousPages.size
+    val pages = if (removing) previousPages else available
+    val initialPage = remember(albumId, initialImageId) { pages.indexOfFirst { it.id == initialImageId }.coerceAtLeast(0) }
     val pager = rememberPagerState(initialPage = initialPage) { pages.size }
+    LaunchedEffect(active, available) {
+        if (available.isEmpty()) {
+            if (active) onBack()
+            return@LaunchedEffect
+        }
+        if (removing) {
+            val current = pager.settledPage.coerceIn(pages.indices)
+            val positions = HashMap<String, Int>(available.size)
+            available.forEachIndexed { index, item -> positions[item.id] = index }
+            val target = (current..pages.lastIndex).firstOrNull { pages[it].id in positions }
+                ?: (current - 1 downTo 0).firstOrNull { pages[it].id in positions }
+            try {
+                if (active && target != null && target != current) pager.animateScrollToPage(target, animationSpec = tween(220))
+            } finally {
+                initialOrder = available.mapTo(ArrayList(available.size)) { it.id }
+                previousPages = available
+                pager.requestScrollToPage(target?.let { positions.getValue(pages[it].id) } ?: 0)
+            }
+        } else previousPages = available
+    }
     val image = pages.getOrNull(pager.settledPage) ?: pages.lastOrNull() ?: return
     val headerImage = pages.getOrNull(pager.currentPage) ?: image
     val editedPage = remember(pages, editedImageId) { editedImageId?.let { id -> pages.indexOfFirst { it.id == id } } }
@@ -160,16 +182,21 @@ internal fun GalleryImageScreen(
         }
     }
     val videoSpeed = rememberSaveable(albumId, initialImageId) { mutableFloatStateOf(1f) }
-    // 播放器等翻页停稳再切换，按钮按视频的可见比例原地淡入淡出
-    val videoFraction = remember(pager, pages) {
-        derivedStateOf {
-            val index = pager.currentPage
-            val offset = pager.currentPageOffsetFraction
-            val current = pages.getOrNull(index)?.isVideo == true
-            val adjacent = pages.getOrNull(index + if (offset < 0f) -1 else 1)?.isVideo ?: current
-            val distance = if (current == adjacent) 0f else abs(offset)
-            if (current) 1f - distance else distance
-        }
+    // 按钮随两页的可见比例过渡，实际操作和播放器仍跟随停稳的页面
+    fun visibleFraction(matches: (GalleryImage) -> Boolean): Float {
+        val index = pager.currentPage
+        val offset = pager.currentPageOffsetFraction
+        val current = pages.getOrNull(index)?.let(matches) == true
+        val adjacent = pages.getOrNull(index + if (offset < 0f) -1 else 1)?.let(matches) ?: current
+        val distance = if (current == adjacent) 0f else abs(offset)
+        return if (current) 1f - distance else distance
+    }
+    val videoFraction = remember(pager, pages) { derivedStateOf { visibleFraction { it.isVideo } } }
+    val pinned = key(image.id) {
+        animateFloatAsState(if (image.pinned) 1f else 0f, tween(160), label = "Gallery pin")
+    }
+    val pinFraction = remember(pager, pages, pinned) {
+        derivedStateOf { if (pager.isScrollInProgress) visibleFraction { it.pinned } else pinned.value }
     }
     val speedSpace by remember(videoFraction) { derivedStateOf { (videoFraction.value * 5f).coerceAtMost(1f) } }
     val videoBrightness = rememberSaveable(albumId, initialImageId) { mutableFloatStateOf(-1f) }
@@ -227,9 +254,9 @@ internal fun GalleryImageScreen(
         remember(backdrop, imageBackdrop) { LayeredBackdrop(backdrop, imageBackdrop) }
     } else imageBackdrop
     val glassMenu = if (glass) remember(image.id) { GalleryPictureGlassMenu() } else null
-    val canAct = { !pager.isScrollInProgress && pages.getOrNull(pager.settledPage)?.id == image.id }
+    val canAct = { !removing && !pager.isScrollInProgress && pages.getOrNull(pager.settledPage)?.id == image.id }
     GalleryPictureActions(
-        store, albumId, listOf(image), onRemoved = onBack, onEdit = onEdit,
+        store, albumId, listOf(image), onEdit = onEdit,
         authorizeAlbum = authorizeAlbum, authorizeOperation = authorizeOperation, canUseAlbum = canUseAlbum,
     ) { pictureActions, enabled ->
         val back: @Composable () -> Unit = {
@@ -260,8 +287,11 @@ internal fun GalleryImageScreen(
         }
         val toolbarActions: @Composable RowScope.() -> Unit = {
             pictureActions.forEach { action ->
-                key(image.id, action.label) {
-                    GalleryPictureToolbarAction(action, active && showControls && enabled, glassMenu, canAct)
+                key(action.icon, image.id.takeIf { action.options.isNotEmpty() }) {
+                    GalleryPictureToolbarAction(
+                        action, active && showControls && enabled, glassMenu, canAct,
+                        pinFraction = pinFraction.takeIf { action.icon == MiuixIcons.Symbol.Pin },
+                    )
                 }
             }
         }
@@ -289,7 +319,7 @@ internal fun GalleryImageScreen(
                     state = pager,
                     modifier = Modifier.fillMaxSize(),
                     beyondViewportPageCount = 2,
-                    userScrollEnabled = active && enabled,
+                    userScrollEnabled = active && enabled && !removing,
                     key = { pages[it].id },
                     overscrollEffect = null,
                 ) { index ->
@@ -297,7 +327,7 @@ internal fun GalleryImageScreen(
                     val foreground = index == pager.currentPage
                     if (item.isVideo) {
                         GalleryVideo(
-                            item, foreground, position = videoPosition.takeIf { item.id == image.id }, enabled = active && enabled,
+                            item, foreground, position = videoPosition.takeIf { item.id == image.id }, enabled = active && enabled && !removing,
                             swiping = pager.isScrollInProgress, speed = videoSpeed, sound = videoSound, brightness = videoBrightness,
                             controls = controls, toolbarHeight = controlHeight,
                         ) { if (active) showControls = !showControls }
@@ -335,7 +365,7 @@ internal fun GalleryPictureActions(
     store: GalleryStore,
     albumId: String,
     images: List<GalleryImage>,
-    onRemoved: () -> Unit,
+    onRemoved: () -> Unit = {},
     onEdit: (GalleryImage) -> Unit,
     authorizeAlbum: (GalleryAlbum, () -> Unit) -> Unit,
     authorizeOperation: (() -> Unit) -> Unit,

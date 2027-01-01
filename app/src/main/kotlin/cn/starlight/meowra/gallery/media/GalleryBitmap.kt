@@ -1,6 +1,7 @@
 package cn.starlight.meowra.gallery.media
 
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.os.Build
@@ -11,16 +12,30 @@ import cn.starlight.meowra.gallery.storage.openGalleryImage
 import cn.starlight.meowra.util.centerCrop
 import cn.starlight.meowra.util.decodeImageBitmap
 import cn.starlight.meowra.util.previewScale
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
 import kotlin.math.ceil
+import kotlinx.coroutines.Job
+
+internal fun Bitmap.writeGalleryPng(output: OutputStream) {
+    val buffered = if (output is FileOutputStream) output.buffered(64 * 1024) else output
+    if (!compress(Bitmap.CompressFormat.PNG, 100, buffered)) throw IOException()
+    if (buffered !== output) buffered.flush()
+}
+
+internal fun Bitmap.canReusePngPixels() =
+    config == Bitmap.Config.ARGB_8888 && hasAlpha() && isPremultiplied &&
+        colorSpace == ColorSpace.get(ColorSpace.Named.SRGB) && (Build.VERSION.SDK_INT < 34 || !hasGainmap())
 
 internal fun decodeGalleryBitmap(
     image: GalleryImage, maxSize: Int = 2560, fitHeight: Int? = null, fitWidth: Boolean = false, tileSize: IntSize? = null,
-    editPixels: Long? = null,
+    editPixels: Long? = null, job: Job? = null,
 ): Bitmap? {
     if (!image.isVideo) {
         return if (image.encrypted || RootGalleryFiles.contains(image.file)) {
-            decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, tileSize, editPixels) { openGalleryImage(image) }
-        } else decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, tileSize, editPixels)
+            decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, tileSize, editPixels, job) { openGalleryImage(image) }
+        } else decodeImageBitmap(image.file, maxSize, fitHeight, fitWidth, tileSize, editPixels, job)
     }
     return image.videoMetadata {
         val edge = if (tileSize == null) maxOf(maxSize, fitHeight ?: 0) else 2 * maxOf(tileSize.width, tileSize.height)

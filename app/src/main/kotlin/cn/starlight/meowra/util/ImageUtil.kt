@@ -17,6 +17,8 @@ import java.io.InputStream
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 
 internal fun decodeImageBitmap(context: Context, uri: Uri, maxSize: Int = 2560): Bitmap? {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -56,9 +58,10 @@ private fun editLimit(width: Int, height: Int, pixels: Long): Int {
 @androidx.annotation.RequiresApi(Build.VERSION_CODES.P)
 private fun decodeImageSource(
     source: ImageDecoder.Source, maxWidth: Int, maxHeight: Int, fitWidth: Boolean = false, tileSize: IntSize? = null,
-    editPixels: Long? = null,
+    editPixels: Long? = null, job: Job? = null,
 ): Bitmap =
     ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        job?.ensureActive()
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         val size = info.size
         val zoom = if (fitWidth) imageFitWidthZoom(maxWidth, maxHeight, size.width.toFloat() / size.height) else 1f
@@ -68,7 +71,10 @@ private fun decodeImageSource(
         val width = (size.width * scale).roundToInt().coerceAtLeast(1)
         val height = (size.height * scale).roundToInt().coerceAtLeast(1)
         if (scale < 1f) decoder.setTargetSize(width, height)
-        if (tileSize != null) decoder.setCrop(tileSize.centerCrop(width, height))
+        if (tileSize != null) {
+            val crop = tileSize.centerCrop(width, height)
+            if (crop.width() != width || crop.height() != height) decoder.setCrop(crop)
+        }
     }
 
 internal fun decodeImageBitmap(
@@ -78,24 +84,28 @@ internal fun decodeImageBitmap(
     fitWidth: Boolean = false,
     tileSize: IntSize? = null,
     editPixels: Long? = null,
+    job: Job? = null,
     openStream: (() -> InputStream)? = null,
 ): Bitmap? {
+    job?.ensureActive()
     if (openStream == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        return decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null, tileSize, editPixels)
+        return decodeImageSource(ImageDecoder.createSource(file), maxSize, fitHeight ?: maxSize, fitWidth && fitHeight != null, tileSize, editPixels, job)
     }
-    return decodeImageStream(maxSize, fitHeight, fitWidth, tileSize, editPixels) { openStream?.invoke() ?: file.inputStream() }
+    return decodeImageStream(maxSize, fitHeight, fitWidth, tileSize, editPixels, job) { openStream?.invoke() ?: file.inputStream() }
 }
 
 internal fun decodeImageStream(
     maxSize: Int, fitHeight: Int?, fitWidth: Boolean, tileSize: IntSize? = null, editPixels: Long? = null,
-    open: () -> InputStream?,
+    job: Job? = null, open: () -> InputStream?,
 ): Bitmap? {
+    job?.ensureActive()
     val input = BufferedInputStream(open() ?: return null)
     return input.use {
         // 历史压缩流、内容 URI 和图库流共用同一份前缀，超过窗口时才重开
         input.mark(256 * 1024)
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeStream(input, null, options)
+        job?.ensureActive()
         if (options.outWidth <= 0 || options.outHeight <= 0) return null
         fun rewind(): InputStream? = try {
             input.reset()
@@ -117,6 +127,7 @@ internal fun decodeImageStream(
         } catch (_: Exception) {
             ExifInterface.ORIENTATION_NORMAL
         }
+        job?.ensureActive()
         val limit = editPixels?.let { editLimit(options.outWidth, options.outHeight, it) } ?: maxSize
         val pixels = rewind() ?: return null
         if (pixels === input) input.mark(0)

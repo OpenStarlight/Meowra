@@ -1,7 +1,9 @@
 package cn.starlight.meowra.gallery.media
 
 import android.content.Context
+import android.os.Build
 import android.system.Os
+import android.system.OsConstants
 import android.util.LruCache
 import androidx.collection.MutableScatterMap
 import androidx.collection.ScatterMap
@@ -14,8 +16,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.DataInputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
@@ -26,19 +28,20 @@ internal object GalleryThumbnailCache {
     private val io = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + io)
 
+    class Target(val key: String, val file: File, val generation: Any, val size: Long, val modified: Long)
     private class Entry(val file: File, val size: Int, @Volatile var usedAt: Long)
-    private val present = ConcurrentHashMap.newKeySet<String>()
+    private val present = ConcurrentHashMap<String, Entry>()
     private val entries = object : LruCache<String, Entry>(128 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Entry) = (value.size + 4095) / 4096 * 4096
 
         fun add(entry: Entry) {
             val key = entry.file.name.substringBefore('~')
-            present.add(key)
+            present[key] = entry
             put(key, entry)
         }
 
         override fun entryRemoved(evicted: Boolean, key: String, oldValue: Entry, newValue: Entry?) {
-            if (newValue == null) present.remove(key)
+            if (newValue == null) present.remove(key, oldValue)
             if (oldValue.file != newValue?.file) oldValue.file.delete()
         }
     }
@@ -61,10 +64,12 @@ internal object GalleryThumbnailCache {
 
     @Volatile private var index: Index? = null
     @Volatile private var ready = false
+    @Volatile private var generation = Any()
 
     fun directory(context: Context) = File(context.cacheDir, "gallery-thumbnails-v1")
 
     suspend fun clear(context: Context) = withContext(NonCancellable + io) {
+        generation = Any()
         entries.evictAll()
         present.clear()
         val folder = directory(context)
@@ -106,7 +111,7 @@ internal object GalleryThumbnailCache {
         if (previous == null) {
             scope.launch {
                 try {
-                    if (!current.directory.isDirectory) return@launch
+                    if (!Files.isDirectory(current.directory.toPath(), LinkOption.NOFOLLOW_LINKS)) return@launch
                     val files = ArrayList<Entry>()
                     try {
                         Files.newDirectoryStream(current.directory.toPath()).use { paths ->
@@ -116,12 +121,10 @@ internal object GalleryThumbnailCache {
                                     file.delete()
                                     continue
                                 }
-                                val info = runCatching {
-                                    Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-                                }.getOrNull() ?: continue
-                                if (info.isRegularFile && info.size() in 1L..maxEntryBytes.toLong()) {
-                                    files.add(Entry(file, info.size().toInt(), info.lastModifiedTime().toMillis()))
-                                } else file.delete()
+                                val entry = metadata(file) { size, modified ->
+                                    if (size in 1L..maxEntryBytes.toLong()) Entry(file, size.toInt(), modified) else null
+                                }
+                                if (entry != null) files.add(entry) else file.delete()
                             }
                         }
                     } catch (_: Exception) {
@@ -133,70 +136,124 @@ internal object GalleryThumbnailCache {
                     ready = true
                 }
             }
-        } else if (location != previous.location || previous.sources.any { name, _ -> name !in sources }) {
+        } else if (location != previous.location || previous.sources.any { name, file -> sources[name] != file }) {
+            generation = Any()
             withContext(NonCancellable + io) {
-                for (key in present) if (!current.accepts(key)) entries.remove(key)
+                for (key in present.keys) {
+                    val name = key.substringBefore('_')
+                    if (!current.accepts(key) || previous.sources[name] != sources[name]) entries.remove(key)
+                }
             }
         }
     }
 
-    fun contains(source: File, tileSize: IntSize?) = index?.key(source, tileSize)?.let(present::contains) == true
-
-    fun target(source: File, tileSize: IntSize?): File? {
-        val current = index ?: return null
-        val key = current.key(source, tileSize) ?: return null
-        return runCatching {
-            val info = Files.readAttributes(source.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-            if (!info.isRegularFile) return null
-            File(current.directory, "$key~${info.size()}_${info.lastModifiedTime().toMillis()}")
-        }.getOrNull()
+    private inline fun <T> metadata(file: File, result: (Long, Long) -> T): T? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            val stat = Os.lstat(file.path)
+            if (!OsConstants.S_ISREG(stat.st_mode)) null else {
+                val time = stat.st_mtim
+                result(stat.st_size, time.tv_sec * 1000 + time.tv_nsec / 1_000_000)
+            }
+        } else {
+            val info = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (info.isRegularFile) result(info.size(), info.lastModifiedTime().toMillis()) else null
+        }
+    } catch (_: Exception) {
+        null
     }
 
-    fun read(file: File): ByteArray? {
-        val key = file.name.substringBefore('~')
-        if (index?.accepts(key) != true) return null
-        val entry = entries.get(key)?.takeIf { it.file == file }
-        val bytes = runCatching {
-            val size = entry?.size ?: if (ready) return null else file.length().toInt()
-            if (size !in 1..maxEntryBytes) return null
-            DataInputStream(file.inputStream()).use { input -> ByteArray(size).also { input.readFully(it) } }
-        }.getOrNull()
+    fun contains(source: File, tileSize: IntSize?) = index?.key(source, tileSize)?.let(present::containsKey) == true
+
+    fun target(source: File, tileSize: IntSize?): Target? {
+        val version = generation
+        val current = index ?: return null
+        val key = current.key(source, tileSize) ?: return null
+        return metadata(source) { size, modified ->
+            val name = "$key~${size}_$modified"
+            val file = present[key]?.file?.takeIf { it.name == name } ?: File(current.directory, name)
+            Target(key, file, version, size, modified)
+        }
+    }
+
+    fun read(target: Target): ByteArray? {
+        if (generation !== target.generation) return null
+        val key = target.key
+        val entry = present[key]
+        if (entry == null && ready || entry != null && entry.file != target.file) return null
+        val bytes = try {
+            val fd = Os.open(target.file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
+            try {
+                val info = Os.fstat(fd)
+                if (!OsConstants.S_ISREG(info.st_mode) || info.st_size !in 1L..maxEntryBytes.toLong() ||
+                    entry != null && info.st_size != entry.size.toLong()) throw IOException()
+                val data = ByteArray(info.st_size.toInt())
+                var offset = 0
+                while (offset < data.size) {
+                    val count = Os.read(fd, data, offset, data.size - offset)
+                    if (count <= 0) throw IOException()
+                    offset += count
+                }
+                data
+            } finally {
+                Os.close(fd)
+            }
+        } catch (_: Exception) {
+            discard(target, entry)
+            return null
+        }
+        if (generation !== target.generation) return null
         if (entry != null) {
+            if (present[key] !== entry || entries.get(key) !== entry) return null
             val now = System.currentTimeMillis()
             val lastUse = entry.usedAt
-            if (bytes == null) {
-                scope.launch { if (entries.get(key) === entry) entries.remove(key) }
-            } else if (now - lastUse >= 6 * 60 * 60 * 1000L) {
-                // 重启后仍按近期访问顺序淘汰，避免每次回滑都写文件时间
+            if (now - lastUse >= 6 * 60 * 60 * 1000L) {
                 scope.launch {
-                    if (entries.get(key) === entry && entry.usedAt == lastUse &&
-                        runCatching { file.setLastModified(now) }.getOrDefault(false)) entry.usedAt = now
+                    if (present[key] === entry && entry.usedAt == lastUse &&
+                        runCatching { entry.file.setLastModified(now) }.getOrDefault(false)) entry.usedAt = now
                 }
             }
         }
         return bytes
     }
 
-    fun discard(file: File) {
-        val key = file.name.substringBefore('~')
-        val entry = entries.get(key)?.takeIf { it.file == file } ?: return
-        scope.launch { if (entries.get(key) === entry) entries.remove(key) }
+    fun discard(target: Target) {
+        discard(target, present[target.key])
     }
 
-    suspend fun write(file: File, bytes: ByteArray, source: File, tileSize: IntSize?) = withContext(NonCancellable + io) {
-        if (index?.accepts(file.name) != true || bytes.size !in 1..maxEntryBytes) return@withContext
+    private fun discard(target: Target, entry: Entry?) {
+        if (entry != null && entry.file == target.file && generation === target.generation) {
+            scope.launch { if (present[target.key] === entry) entries.remove(target.key) }
+        }
+    }
+
+    suspend fun write(target: Target, bytes: ByteArray, source: File, tileSize: IntSize?) = withContext(NonCancellable + io) {
+        if (target.generation !== generation || bytes.size !in 1..maxEntryBytes) return@withContext
         try {
-            val directory = file.parentFile ?: return@withContext
-            if (!directory.isDirectory && !directory.mkdirs()) return@withContext
-            val temp = File.createTempFile("preview-", ".tmp", directory)
+            val directory = target.file.parentFile ?: return@withContext
+            if (!runCatching { OsConstants.S_ISDIR(Os.lstat(directory.path).st_mode) }.getOrDefault(false) &&
+                !directory.mkdir()) return@withContext
+            val temp = File(directory, "preview-${System.nanoTime()}.tmp")
+            val fd = Os.open(temp.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_NOFOLLOW,
+                OsConstants.S_IRUSR or OsConstants.S_IWUSR)
             var published = false
             try {
-                temp.writeBytes(bytes)
-                if (target(source, tileSize) == file) {
-                    Os.rename(temp.path, file.path)
-                    published = true
-                    entries.add(Entry(file, bytes.size, System.currentTimeMillis()))
+                try {
+                    var offset = 0
+                    while (offset < bytes.size) {
+                        val count = Os.write(fd, bytes, offset, bytes.size - offset)
+                        if (count <= 0) return@withContext
+                        offset += count
+                    }
+                } finally {
+                    Os.close(fd)
                 }
+                // 编码期间可能清过缓存、切换相册保护或替换过原图
+                if (index?.key(source, tileSize) != target.key) return@withContext
+                val unchanged = metadata(source) { size, modified -> size == target.size && modified == target.modified }
+                if (unchanged != true || target.generation !== generation) return@withContext
+                Os.rename(temp.path, target.file.path)
+                published = true
+                entries.add(Entry(target.file, bytes.size, System.currentTimeMillis()))
             } finally {
                 if (!published) temp.delete()
             }

@@ -450,7 +450,13 @@ internal fun BrowserScreen(
         derivedStateOf { pages.toList().subList(0, session.index.coerceAtMost(pages.size)).sumOf { it.historySize } }
     }
     val pagePosition = page?.let { precedingPageCount + it.historyIndex + 1 } ?: 0
-    val pageCount by remember(session) { derivedStateOf { pages.sumOf { it.historySize } } }
+    val pageCount = remember(session) { derivedStateOf { pages.sumOf { it.historySize } } }.value
+    // 同一次 JSON 查询只预估一次，翻页和跳转仍使用实际页数
+    val pendingPageNumbers = remember(pendingLookup) {
+        pendingConfiguration?.let {
+            (precedingPageCount + (page?.historySize ?: 0) + 1) to (pageCount.toLong() + it.imageCount)
+        }
+    }
     val refreshingPixiv = pendingLookup?.source is BrowserSource.Pixiv
     val glass = style.appearance == Appearance.MiuixGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     var editingPage by remember(session) { mutableStateOf(false) }
@@ -495,6 +501,7 @@ internal fun BrowserScreen(
                     ) {
                         BrowserButton(
                             if (settings.swapButtons) R.string.browser_refresh else R.string.browser_close,
+                            enabled = !settings.swapButtons || pendingLookup == null,
                             onClick = if (settings.swapButtons) refresh else onClose,
                         )
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -503,8 +510,8 @@ internal fun BrowserScreen(
                                     BrowserButton(R.string.browser_previous_page, enabled = pagePosition > 1, grouped = true) { moveHistory(BrowserHistoryMove.Previous) }
                                     val position = stringResource(
                                         R.string.browser_page_count,
-                                        if (pendingConfiguration != null) precedingPageCount + (page?.historySize ?: 0) + 1 else pagePosition,
-                                        pageCount.toLong() + (pendingConfiguration?.imageCount ?: 0),
+                                        pendingPageNumbers?.first ?: pagePosition,
+                                        pendingPageNumbers?.second ?: pageCount.toLong(),
                                     )
                                     val positionModifier = Modifier.height(48.dp).clip(CircleShape).clickable(
                                         interactionSource = null, indication = null,
@@ -546,6 +553,7 @@ internal fun BrowserScreen(
                         }
                         BrowserButton(
                             if (settings.swapButtons) R.string.browser_close else R.string.browser_refresh,
+                            enabled = settings.swapButtons || pendingLookup == null,
                             onClick = if (settings.swapButtons) onClose else refresh,
                         )
                     }

@@ -24,8 +24,10 @@ import cn.starlight.meowra.gallery.duplicate.GalleryFingerprints
 import cn.starlight.meowra.gallery.duplicate.GalleryFingerprints.Fingerprint
 import cn.starlight.meowra.gallery.duplicate.GallerySizeIndex
 import cn.starlight.meowra.gallery.media.GalleryThumbnailCache
+import cn.starlight.meowra.gallery.media.canReusePngPixels
 import cn.starlight.meowra.gallery.media.decodeGalleryBitmap
 import cn.starlight.meowra.gallery.media.videoDuration
+import cn.starlight.meowra.gallery.media.writeGalleryPng
 import cn.starlight.meowra.gallery.privacy.GalleryEncryption
 import cn.starlight.meowra.gallery.storage.GalleryExportNames
 import cn.starlight.meowra.gallery.storage.GalleryIndex
@@ -256,7 +258,7 @@ internal class GalleryStore(context: Context) {
         val bitmap = createBitmap((1000 * GalleryCoverAspect).toInt(), 1000)
         try {
             crop.draw(Canvas(bitmap), image, bitmap.width.toFloat(), bitmap.height.toFloat(), Paint(Paint.FILTER_BITMAP_FLAG))
-            writeImage(file) { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException() }
+            writeImage(file) { bitmap.writeGalleryPng(it) }
             val cover = GalleryImage(id, "${album.name}.png", "image/png", file, false, System.currentTimeMillis())
             updateAlbum(albumId) { it.copy(coverImageId = imageId, customCover = cover) }
         } catch (exception: Exception) {
@@ -447,12 +449,17 @@ internal class GalleryStore(context: Context) {
                             val rotated = crop.turns % 2 != 0
                             val width = (area.width * if (rotated) image.height else image.width).roundToInt().coerceAtLeast(1)
                             val height = (area.height * if (rotated) image.width else image.height).roundToInt().coerceAtLeast(1)
-                            val bitmap = createBitmap(width, height)
-                            try {
-                                crop.drawArea(Canvas(bitmap), image, width.toFloat(), height.toFloat(), area, Paint(Paint.FILTER_BITMAP_FLAG))
-                                writeImage(file) { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException() }
-                            } finally {
-                                bitmap.recycle()
+                            if (crop.turns == 0 && area.left == 0f && area.top == 0f && area.right == 1f &&
+                                area.bottom == 1f && image.canReusePngPixels()) {
+                                writeImage(file) { image.writeGalleryPng(it) }
+                            } else {
+                                val bitmap = createBitmap(width, height)
+                                try {
+                                    crop.drawArea(Canvas(bitmap), image, width.toFloat(), height.toFloat(), area, Paint(Paint.FILTER_BITMAP_FLAG))
+                                    writeImage(file) { bitmap.writeGalleryPng(it) }
+                                } finally {
+                                    bitmap.recycle()
+                                }
                             }
                         } finally {
                             image.recycle()

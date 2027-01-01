@@ -141,7 +141,7 @@ private fun <T> GalleryChangingLabel(page: Int?, value: T, content: @Composable 
     AnimatedContent(
         targetState = page to value,
         modifier = Modifier.clipToBounds(),
-        contentKey = { it.first },
+        contentKey = { it.second },
         transitionSpec = {
             val direction = targetState.first.compareTo(initialState.first) * layoutSign
             ((slideInHorizontally(tween(180)) { distance * direction } + fadeIn(tween(180))) togetherWith

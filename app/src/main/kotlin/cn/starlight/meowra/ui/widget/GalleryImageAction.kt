@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,17 +31,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.starlight.meowra.R
 import cn.starlight.meowra.ui.Appearance
 import cn.starlight.meowra.ui.LocalMeowraStyle
+import kotlin.math.abs
 import top.yukonga.miuix.kmp.basic.DropdownImpl
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
 import top.yukonga.miuix.kmp.basic.PopupPositionProvider
@@ -62,6 +71,7 @@ internal fun RowScope.GalleryImageAction(
     action: GalleryPictureAction,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    pinFraction: State<Float>? = null,
     popup: (@Composable () -> Unit)? = null,
 ) {
     val style = LocalMeowraStyle.current
@@ -73,11 +83,27 @@ internal fun RowScope.GalleryImageAction(
         action.label == R.string.gallery_image_delete -> if (material) MaterialTheme.colorScheme.error else MiuixTheme.colorScheme.error
         else -> style.text
     }
+    val caption: @Composable (String, Color, Modifier) -> Unit = { title, tint, labelModifier ->
+        if (material) Text(title, labelModifier, color = tint, style = style.caption, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        else MiuixText(title, labelModifier, color = tint, style = style.caption, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
     val label: @Composable () -> Unit = {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Symbol(action.icon, null, Modifier.size(20.dp), tint = color)
-            if (material) Text(text, color = color, style = style.caption, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            else MiuixText(text, color = color, style = style.caption, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Symbol(
+                action.icon, null, weight = { action.icon.defaultWeight }, modifier = Modifier.size(20.dp),
+                tint = ColorProducer { if (enabled && pinFraction != null) lerp(style.text, style.primary, pinFraction.value) else color },
+            )
+            if (pinFraction == null) caption(text, color, Modifier)
+            else Box(Modifier.clipToBounds().clearAndSetSemantics { contentDescription = text }, contentAlignment = Alignment.Center) {
+                repeat(2) { index ->
+                    val title = stringResource(if (index == 0) R.string.gallery_image_pin else R.string.gallery_image_unpin)
+                    caption(title, if (!enabled) color else if (index == 0) style.text else style.primary, Modifier.graphicsLayer {
+                        val offset = index - pinFraction.value
+                        alpha = (1f - abs(offset) * 1.5f).coerceAtLeast(0f)
+                        translationY = size.height * offset * 0.6f
+                    })
+                }
+            }
         }
     }
     val content: @Composable () -> Unit = {
@@ -132,10 +158,11 @@ internal fun RowScope.GalleryPictureToolbarAction(
     toolbarEnabled: Boolean,
     glassMenu: GalleryPictureGlassMenu?,
     canAct: () -> Boolean = { true },
+    pinFraction: State<Float>? = null,
 ) {
     val enabled = toolbarEnabled && action.enabled
     if (action.options.isEmpty()) {
-        GalleryImageAction(action.copy(onClick = { if (canAct()) action.onClick() }), enabled)
+        GalleryImageAction(action.copy(onClick = { if (canAct()) action.onClick() }), enabled, pinFraction = pinFraction)
         return
     }
     val appearance = LocalMeowraStyle.current.appearance

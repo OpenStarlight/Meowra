@@ -24,7 +24,7 @@ android {
         applicationId = "cn.starlight.meowra"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10014
+        versionCode = 10016
         versionName = "2.0.0-dev"
     }
 

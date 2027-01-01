@@ -93,9 +93,10 @@ internal data class GalleryAlbum(
         return ids
     }
 
-    fun browseImages(order: List<String>, includeNew: Boolean): List<GalleryImage> {
-        if (images.size == order.size && images.indices.all { images[it].id == order[it] }) return images
+    fun browseImages(order: List<String>, includeNew: Boolean, duplicateGroups: List<List<String>>? = null): List<GalleryImage> {
+        if (duplicateGroups == null && images.size == order.size && images.indices.all { images[it].id == order[it] }) return images
         val remaining = images.associateByTo(LinkedHashMap(images.size)) { it.id }
+        duplicateGroups?.forEach { group -> group.singleOrNull { it in remaining }?.let(remaining::remove) }
         val ordered = order.mapNotNullTo(ArrayList(order.size), remaining::remove)
         if (includeNew) ordered.addAll(remaining.values)
         return ordered

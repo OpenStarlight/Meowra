@@ -7,6 +7,7 @@ import android.util.LruCache
 import androidx.collection.MutableScatterMap
 import androidx.compose.ui.unit.IntSize
 import cn.starlight.meowra.gallery.GalleryImage
+import cn.starlight.meowra.gallery.media.GalleryThumbnailCache.Target
 import cn.starlight.meowra.gallery.storage.RootGalleryFiles
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -63,7 +64,7 @@ internal class GalleryDecodeQueue(var available: Int, val reserveVisible: Boolea
         val lock = Mutex()
         val viewers = ArrayList<() -> Boolean>(1)
         var packedOnly = false
-        var warmed: Pair<Bitmap, File?>? = null
+        var warmed: Pair<Bitmap, Target?>? = null
         var prefetch = 0
         var users = 0
         private var released = false
@@ -103,7 +104,7 @@ internal class GalleryDecodeQueue(var available: Int, val reserveVisible: Boolea
 
     val waiting = ArrayList<Request>()
     private var overtook = false
-    var newestFirst = false
+    @Volatile var newestFirst = false
         set(value) {
             field = value
             if (!value) overtook = false
@@ -156,15 +157,24 @@ private val galleryPackedPreviews = object : LruCache<GalleryBitmapKey, ByteArra
     override fun sizeOf(key: GalleryBitmapKey, value: ByteArray) = value.size
 }
 
-private suspend fun packPreview(key: GalleryBitmapKey, photo: Bitmap, target: File?) {
+// 只在单线程编码器中复用普通缩略图的缓冲，受保护内容单独分配
+private var previewBuffer = ByteArrayOutputStream(64 * 1024)
+
+private suspend fun packPreview(key: GalleryBitmapKey, photo: Bitmap, target: Target?) {
     if (galleryPackedPreviews.get(key) != null) return
     val format = if (photo.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-    val bytes = ByteArrayOutputStream(32 * 1024)
-    if (photo.compress(format, 95, bytes)) {
-        val packed = bytes.toByteArray()
-        galleryPackedPreviews.put(key, packed)
-        if (target != null) GalleryThumbnailCache.write(target, packed, key.file, key.tileSize)
+    val bytes = if (target == null) ByteArrayOutputStream(32 * 1024) else previewBuffer
+    val packed = try {
+        if (!photo.compress(format, 95, bytes)) return
+        bytes.toByteArray()
+    } finally {
+        if (bytes === previewBuffer) {
+            if (bytes.size() > 256 * 1024) previewBuffer = ByteArrayOutputStream(64 * 1024)
+            else bytes.reset()
+        }
     }
+    galleryPackedPreviews.put(key, packed)
+    if (target != null) GalleryThumbnailCache.write(target, packed, key.file, key.tileSize)
 }
 
 // 预热和正常编码共用一个低优先级线程，不修改协程共享线程的优先级
@@ -179,10 +189,16 @@ private val previewEncoding = Executors.newSingleThreadExecutor { task ->
     }, "Meowra-PreviewEncoder")
 }.asCoroutineDispatcher()
 
-private val galleryPreviewEncoder = Channel<Triple<GalleryBitmapKey, WeakReference<Bitmap>, File?>>(64, BufferOverflow.DROP_OLDEST).apply {
+private class PendingPreview(val key: GalleryBitmapKey, photo: Bitmap, val target: Target?) : WeakReference<Bitmap>(photo) {
+    val queuedAt = System.nanoTime()
+}
+
+private val galleryPreviewEncoder = Channel<PendingPreview>(64, BufferOverflow.DROP_OLDEST).apply {
     CoroutineScope(previewEncoding).launch {
-        for ((key, reference, target) in this@apply) {
-            val photo = reference.get() ?: continue
+        var lastStart = 0L
+        for (preview in this@apply) {
+            val photo = preview.get() ?: continue
+            val key = preview.key
             runCatching {
                 if (gallerySmallPreviews.get(key) == null) {
                     val scale = 96f / maxOf(photo.width, photo.height)
@@ -192,7 +208,14 @@ private val galleryPreviewEncoder = Channel<Triple<GalleryBitmapKey, WeakReferen
                     )
                     gallerySmallPreviews.put(key, small)
                 }
-                packPreview(key, photo, target)
+                // 快滑时短暂让出 CPU，已排队接近 100 ms 的任务立即追赶
+                if (galleryPreviewQueue.newestFirst && !photo.hasAlpha() && lastStart != 0L) {
+                    val now = System.nanoTime()
+                    val wait = minOf(10 - (now - lastStart) / 1_000_000, 100 - (now - preview.queuedAt) / 1_000_000)
+                    if (wait > 0) delay(wait)
+                }
+                lastStart = System.nanoTime()
+                packPreview(key, photo, preview.target)
             }
         }
     }
@@ -220,6 +243,12 @@ private class GalleryBitmapCache(capacity: Int) : LruCache<GalleryBitmapKey, Bit
             val cost = when {
                 queue !== galleryPreviewQueue || !key.diskEligible || key.tileSize == null ||
                     image.sensitive || image.previewBytes <= 0 -> 2
+                image.mime.equals("image/webp", ignoreCase = true) -> when {
+                    image.previewBytes <= 128L * 1024 -> 1
+                    image.previewBytes <= 512L * 1024 -> 2
+                    else -> 3
+                }
+                image.mime.equals("image/png", ignoreCase = true) && image.previewBytes <= 512L * 1024 -> 1
                 !image.mime.equals("image/jpeg", ignoreCase = true) -> if (image.previewBytes >= 1024L * 1024) 3 else 2
                 image.previewBytes <= 512L * 1024 -> 0
                 image.previewBytes <= 1024L * 1024 -> 1
@@ -264,7 +293,8 @@ private class GalleryBitmapCache(capacity: Int) : LruCache<GalleryBitmapKey, Bit
                                 JpegThumbnail.decode(image.file, key.tileSize)?.let { return@run it }
                             }
                             ensureActive()
-                            decodeGalleryBitmap(image, key.width, fitHeight = key.height, fitWidth = key.fitWidth, tileSize = key.tileSize)
+                            decodeGalleryBitmap(image, key.width, fitHeight = key.height, fitWidth = key.fitWidth,
+                                tileSize = key.tileSize, job = coroutineContext[Job])
                         } catch (error: CancellationException) {
                             throw error
                         } catch (_: OutOfMemoryError) {
@@ -282,7 +312,7 @@ private class GalleryBitmapCache(capacity: Int) : LruCache<GalleryBitmapKey, Bit
                     if (photo.allocationByteCount <= maxSize()) put(key, photo)
                     if (key.height == null && restored == null) {
                         if (key.width <= 96) gallerySmallPreviews.put(key, photo)
-                        else galleryPreviewEncoder.trySend(Triple(key, WeakReference(photo), target))
+                        else galleryPreviewEncoder.trySend(PendingPreview(key, photo, target))
                     }
                     photo
                 }?.also { photo ->
